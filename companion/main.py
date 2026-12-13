@@ -16,8 +16,9 @@ from v9.queue_controller import QueueController
 from v9.runtime_state import polling_loop, send_current_state
 from v9.view_tasks import v8_view_loop
 from volume_controller import VolumeController
+from app_paths import data_dir
 
-DEBUG_LOG = Path(__file__).with_name("debug.log")
+DEBUG_LOG = data_dir() / "debug.log"
 _log_lock = threading.Lock()
 
 
@@ -92,7 +93,11 @@ def display_state(state: AppState) -> None:
     print("Commands: p, b, n, r, s, a, +, -, m, q")
 
 
-async def main() -> None:
+async def main(
+    *,
+    interactive: bool = True,
+    external_stop: threading.Event | None = None,
+) -> None:
     reset_log()
     spotify = SpotifyController()
     volume = VolumeController()
@@ -114,9 +119,8 @@ async def main() -> None:
         serial_manager.maintain_connection(stop_event)
     )
 
-    try:
-        await asyncio.gather(
-            polling_loop(
+    tasks = [
+        polling_loop(
                 spotify,
                 volume,
                 serial_manager,
@@ -124,26 +128,52 @@ async def main() -> None:
                 stop_event,
                 log=log,
                 display_state=display_state,
-            ),
-            artwork_loop(
+        ),
+        artwork_loop(
                 spotify,
                 serial_manager,
                 state,
                 stop_event,
                 log=log,
-            ),
-            metadata_image_loop(
+        ),
+        metadata_image_loop(
                 serial_manager,
                 state,
                 stop_event,
                 log=log,
-            ),
-            source_image_loop(
+        ),
+        source_image_loop(
                 serial_manager,
                 state,
                 stop_event,
                 log=log,
-            ),
+        ),
+        serial_command_loop(
+                spotify,
+                volume,
+                serial_manager,
+                state,
+                stop_event,
+                v8,
+                view_navigator,
+                queue_controller,
+                send_current_state=send_current_state,
+                log=log,
+        ),
+        v8_view_loop(
+                spotify,
+                serial_manager,
+                state,
+                stop_event,
+                v8,
+                view_navigator,
+                queue_controller,
+                log=log,
+        ),
+    ]
+
+    if interactive:
+        tasks.append(
             command_loop(
                 spotify,
                 volume,
@@ -151,30 +181,20 @@ async def main() -> None:
                 state,
                 stop_event,
                 send_current_state=send_current_state,
-            ),
-            serial_command_loop(
-                spotify,
-                volume,
-                serial_manager,
-                state,
-                stop_event,
-                v8,
-                view_navigator,
-                queue_controller,
-                send_current_state=send_current_state,
-                log=log,
-            ),
-            v8_view_loop(
-                spotify,
-                serial_manager,
-                state,
-                stop_event,
-                v8,
-                view_navigator,
-                queue_controller,
-                log=log,
-            ),
+            )
         )
+
+    async def watch_external_stop() -> None:
+        if external_stop is None:
+            return
+        await asyncio.to_thread(external_stop.wait)
+        stop_event.set()
+
+    if external_stop is not None:
+        tasks.append(watch_external_stop())
+
+    try:
+        await asyncio.gather(*tasks)
     finally:
         stop_event.set()
         connection_task.cancel()

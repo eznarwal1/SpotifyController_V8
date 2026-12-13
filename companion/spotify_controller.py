@@ -25,13 +25,13 @@ from winrt.windows.media.control import (
 )
 
 from chrome_bridge import ChromeTab, get_chrome_bridge
+from app_paths import data_dir
 from discord_desktop import get_discord_desktop_bridge
 from ui_state import MediaState
 
 USER_AGENT = "SpotifyControllerDisplay/4.0 (personal desktop display)"
-BASE_DIR = Path(__file__).resolve().parent
-CACHE_DIR = BASE_DIR / "artwork_cache"
-LOOKUP_LOG_PATH = BASE_DIR / "artwork_lookup.log"
+CACHE_DIR = data_dir() / "artwork_cache"
+LOOKUP_LOG_PATH = data_dir() / "artwork_lookup.log"
 MEMORY_CACHE_LIMIT = 50
 
 # V4 shares one cached image across tracks from the same artist/album.

@@ -34,6 +34,7 @@ class SerialManager:
         self._baudrate = baudrate
         self._serial: serial.Serial | None = None
         self._last_port: str | None = None
+        self._display_usb: tuple[int, int, str | None, str | None] | None = None
         self._write_lock = threading.Lock()
         self._latency_lock = threading.Lock()
         self._view_sent_at: float | None = None
@@ -99,12 +100,37 @@ class SerialManager:
         ).lower()
         return any(term in searchable for term in likely_terms)
 
-    def _candidate_ports(self) -> list[str]:
+    @staticmethod
+    def _usb_identity(port: Any) -> tuple[int, int, str | None, str | None] | None:
+        if port.vid is None or port.pid is None:
+            return None
+        return port.vid, port.pid, port.serial_number or None, port.location or None
+
+    def _matching_display_ports(self, ports: list[Any]) -> list[Any]:
+        if self._display_usb is None:
+            return [port for port in ports if self._looks_like_display(port)]
+
+        vid, pid, serial_number, location = self._display_usb
+        matches = []
+        for port in ports:
+            identity = self._usb_identity(port)
+            if identity is None or identity[:2] != (vid, pid):
+                continue
+            if serial_number and identity[2] != serial_number:
+                continue
+            matches.append(port)
+
+        if not serial_number and location:
+            same_location = [port for port in matches if port.location == location]
+            if same_location:
+                return same_location
+        return matches
+
+    def _candidate_ports(self, ports: list[Any]) -> list[str]:
         if self._preferred_port:
             return [self._preferred_port]
 
-        ports = list(list_ports.comports())
-        likely = [port.device for port in ports if self._looks_like_display(port)]
+        likely = [port.device for port in self._matching_display_ports(ports)]
         other = [port.device for port in ports if port.device not in likely]
 
         if self._last_port in likely:
@@ -126,7 +152,7 @@ class SerialManager:
         return (
             isinstance(message, dict)
             and message.get("type") == "ready"
-            and int(message.get("protocol", 0)) == SerialManager.READY_PROTOCOL
+            and message.get("protocol") in (SerialManager.READY_PROTOCOL, "2")
         )
 
     def _open_port(self, port: str) -> serial.Serial | None:
@@ -141,7 +167,6 @@ class SerialManager:
             return None
 
         deadline = time.monotonic() + 3.0
-        saw_valid_text = False
 
         try:
             while time.monotonic() < deadline:
@@ -157,14 +182,9 @@ class SerialManager:
                 if not line:
                     continue
 
-                saw_valid_text = True
                 if self._is_ready_message(line):
                     connection.reset_input_buffer()
                     return connection
-
-            if port == self._last_port and saw_valid_text:
-                connection.reset_input_buffer()
-                return connection
 
         except (SerialException, SerialTimeoutException, OSError):
             pass
@@ -179,34 +199,43 @@ class SerialManager:
         if self.is_connected:
             return True
 
-        for port in self._candidate_ports():
+        ports = list(list_ports.comports())
+        for port in self._candidate_ports(ports):
             connection = self._open_port(port)
             if connection is None:
                 continue
 
             self._serial = connection
             self._last_port = port
+            device = next((device for device in ports if device.device == port), None)
+            if device is not None:
+                self._display_usb = self._usb_identity(device)
             return True
 
-        likely_ports = [
-            port.device
-            for port in list_ports.comports()
-            if self._looks_like_display(port)
-        ]
+        # Firmware sends ready only at boot, so an already-running panel can
+        # be silent. Fall back only to an unambiguous USB candidate.
+        likely_ports = self._matching_display_ports(ports)
+        if self._preferred_port:
+            likely_ports = [port for port in likely_ports if port.device == self._preferred_port]
         if len(likely_ports) == 1:
+            device = likely_ports[0]
+            connection = None
             try:
-                self._serial = serial.Serial(
-                    port=likely_ports[0],
+                connection = serial.Serial(
+                    port=device.device,
                     baudrate=self._baudrate,
                     timeout=0.10,
                     write_timeout=5,
                 )
-                self._last_port = likely_ports[0]
                 time.sleep(0.20)
-                self._serial.reset_input_buffer()
+                connection.reset_input_buffer()
+                self._last_port = device.device
+                self._display_usb = self._usb_identity(device)
+                self._serial = connection
                 return True
             except (SerialException, OSError):
-                self._serial = None
+                if connection is not None:
+                    connection.close()
 
         return False
 

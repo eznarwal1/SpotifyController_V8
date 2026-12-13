@@ -5,10 +5,11 @@ import struct
 from pathlib import Path
 
 from PIL import Image, ImageEnhance, ImageFilter
+from app_paths import data_dir
 
 BACKGROUND_WIDTH = 800
 BACKGROUND_HEIGHT = 480
-BACKGROUND_CACHE_DIR = Path(__file__).resolve().parent / "background_cache"
+BACKGROUND_CACHE_DIR = data_dir() / "background_cache"
 BACKGROUND_CACHE_VERSION = "v1"
 BACKGROUND_CACHE_DIR.mkdir(parents=True, exist_ok=True)
 
