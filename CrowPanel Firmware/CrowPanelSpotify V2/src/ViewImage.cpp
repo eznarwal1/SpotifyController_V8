@@ -81,11 +81,11 @@ void ViewImage::commit()
     receiveBuffer_ = nullptr;
 }
 
-void ViewImage::applyPending()
+bool ViewImage::applyPending()
 {
     if (pendingBuffer_ == nullptr || imageObject_ == nullptr)
     {
-        return;
+        return false;
     }
 
     uint8_t* previousFront = frontBuffer_;
@@ -101,7 +101,6 @@ void ViewImage::applyPending()
     descriptor_.data = frontBuffer_;
 
     lv_img_set_src(imageObject_, &descriptor_);
-    lv_obj_clear_flag(imageObject_, LV_OBJ_FLAG_HIDDEN);
     lv_obj_invalidate(imageObject_);
 
     // LVGL has accepted the new source. The previous buffer is no longer used
@@ -110,6 +109,8 @@ void ViewImage::applyPending()
     {
         heap_caps_free(previousFront);
     }
+
+    return true;
 }
 
 void ViewImage::cancel()

@@ -1,41 +1,42 @@
 from __future__ import annotations
 
 import asyncio
-from difflib import SequenceMatcher
 import hashlib
-from io import BytesIO
 import json
-from pathlib import Path
+import logging
 import re
 import struct
 import threading
 import time
 import unicodedata
+from difflib import SequenceMatcher
+from io import BytesIO
+from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
 
 from PIL import Image, ImageDraw, ImageFont, ImageOps
+from winrt.windows.media import MediaPlaybackAutoRepeatMode
 from winrt.windows.media.control import (
     GlobalSystemMediaTransportControlsSession,
     GlobalSystemMediaTransportControlsSessionManager,
 )
-from winrt.windows.media import MediaPlaybackAutoRepeatMode
 
-from ui_state import MediaState
 from chrome_bridge import ChromeTab, get_chrome_bridge
-
+from app_paths import data_dir
+from discord_desktop import get_discord_desktop_bridge
+from ui_state import MediaState
 
 USER_AGENT = "SpotifyControllerDisplay/4.0 (personal desktop display)"
-BASE_DIR = Path(__file__).resolve().parent
-CACHE_DIR = BASE_DIR / "artwork_cache"
-LOOKUP_LOG_PATH = BASE_DIR / "artwork_lookup.log"
+CACHE_DIR = data_dir() / "artwork_cache"
+LOOKUP_LOG_PATH = data_dir() / "artwork_lookup.log"
 MEMORY_CACHE_LIMIT = 50
 
 # V4 shares one cached image across tracks from the same artist/album.
 # This prevents a new MusicBrainz lookup for every song on the same album.
-CACHE_SCHEMA_VERSION = "v4-album-shared"
+CACHE_SCHEMA_VERSION = "v5-real-art-only"
 
 
 def _log(message: str) -> None:
@@ -46,8 +47,8 @@ def _log(message: str) -> None:
     try:
         with LOOKUP_LOG_PATH.open("a", encoding="utf-8", buffering=1) as file:
             file.write(line + "\n")
-    except OSError:
-        pass
+    except OSError as exc:
+        logging.debug("_log: failed to write lookup log: %s", exc)
 
 
 def _seconds(value) -> int:
@@ -70,8 +71,8 @@ def _repeat_mode_name(value: Any) -> str | None:
             return "List"
         if value == MediaPlaybackAutoRepeatMode.TRACK:
             return "Track"
-    except Exception:
-        pass
+    except Exception as exc:
+        logging.debug("_repeat_mode_name: MediaPlaybackAutoRepeatMode check failed: %s", exc)
 
     name = getattr(value, "name", None)
     text_value = str(name if name is not None else value).strip().casefold()
@@ -215,6 +216,7 @@ class SpotifyController:
         self._manual_session_key: tuple[str, str] | None = None
         self._manual_chrome_tab_id: int | None = None
         self._chrome_bridge = get_chrome_bridge()
+        self._discord_desktop = get_discord_desktop_bridge()
         self._current_application_name = "Media"
         self._artwork_cache: dict[tuple[str, str, str, int, int], bytes] = {}
         self._last_musicbrainz_request = 0.0
@@ -226,7 +228,9 @@ class SpotifyController:
             await GlobalSystemMediaTransportControlsSessionManager.request_async()
         )
         self._chrome_bridge.start()
+        self._discord_desktop.start()
         _log("Chrome tab bridge listening on http://127.0.0.1:8765")
+        _log("Discord Desktop UI Automation bridge started")
 
     def _all_sessions(
         self,
@@ -242,7 +246,8 @@ class SpotifyController:
         try:
             status = session.get_playback_info().playback_status
             return _playback_status_name(status).casefold() == "playing"
-        except Exception:
+        except Exception as exc:
+            logging.debug("_session_is_playing: failed to get playback status: %s", exc)
             return False
 
     @staticmethod
@@ -266,7 +271,8 @@ class SpotifyController:
         try:
             properties = await session.try_get_media_properties_async()
             title = (properties.title or "").strip()
-        except Exception:
+        except Exception as exc:
+            logging.debug("_session_key: try_get_media_properties_async failed: %s", exc)
             title = ""
 
         return app_id, title
@@ -341,11 +347,9 @@ class SpotifyController:
                     current_index = index
                     break
 
-        next_index = current_index + 1
-
-        if next_index >= len(entries):
-            self.use_automatic_source_selection()
-            return "Auto"
+        # A short press cycles actual sources continuously. Auto selection is
+        # deliberately reserved for the source button's long-press command.
+        next_index = (current_index + 1) % len(entries)
 
         kind, identifier, display_name = entries[next_index]
 
@@ -398,6 +402,19 @@ class SpotifyController:
             return None
 
         if self._manual_session_key is not None:
+            # A session's title is part of its display/cycle key, but titles
+            # are mutable metadata rather than session identity. Keep the
+            # exact object selected while Windows still exposes it, and
+            # refresh its key when Spotify changes tracks or playback state.
+            if self._selected_session in sessions:
+                selected_app_id = self._session_id(self._selected_session)
+
+                if selected_app_id == self._manual_session_key[0]:
+                    self._manual_session_key = await self._session_key(
+                        self._selected_session
+                    )
+                    return self._selected_session
+
             for session in sessions:
                 if await self._session_key(session) == self._manual_session_key:
                     self._selected_session = session
@@ -418,7 +435,8 @@ class SpotifyController:
         if playing_sessions:
             try:
                 current = self.manager.get_current_session()
-            except Exception:
+            except Exception as exc:
+                logging.debug("_select_active_media_session: get_current_session failed: %s", exc)
                 current = None
 
             if current is not None and current in playing_sessions:
@@ -432,7 +450,8 @@ class SpotifyController:
         else:
             try:
                 selected = self.manager.get_current_session()
-            except Exception:
+            except Exception as exc:
+                logging.debug("_select_active_media_session: fallback get_current_session failed: %s", exc)
                 selected = None
 
             if selected is None:
@@ -497,9 +516,49 @@ class SpotifyController:
             else await session.try_skip_next_async()
         )
 
-    async def cycle_repeat_mode(self) -> bool:
-        if self._selected_chrome_tab() is not None:
+    async def toggle_shuffle(self) -> bool:
+        chrome_tab = self._selected_chrome_tab()
+        if chrome_tab is not None:
+            return self._chrome_bridge.enqueue_command(
+                chrome_tab.tab_id,
+                "shuffle_toggle",
+            )
+
+        session = await self._select_active_media_session()
+        if session is None:
             return False
+
+        playback_info = session.get_playback_info()
+        current_value = getattr(
+            playback_info,
+            "is_shuffle_active",
+            False,
+        )
+        current = bool(
+            False if current_value is None else current_value
+        )
+
+        success = await session.try_change_shuffle_active_async(
+            not current
+        )
+
+        if success:
+            _log(
+                "Shuffle changed to "
+                f"{'On' if not current else 'Off'}"
+            )
+        else:
+            _log("Shuffle change was rejected by the media session.")
+
+        return success
+
+    async def cycle_repeat_mode(self) -> bool:
+        chrome_tab = self._selected_chrome_tab()
+        if chrome_tab is not None:
+            return self._chrome_bridge.enqueue_command(
+                chrome_tab.tab_id,
+                "repeat_cycle",
+            )
 
         session = await self._select_active_media_session()
         if session is None:
@@ -534,12 +593,49 @@ class SpotifyController:
         return success
 
     def get_discord_status(self) -> tuple[bool, bool, bool]:
+        desktop = self._discord_desktop.snapshot()
+
+        if desktop.accessibility_ready:
+            return (
+                desktop.voice_connected,
+                desktop.muted,
+                desktop.deafened,
+            )
+
         return self._chrome_bridge.discord_status()
 
+    def get_discord_message_snapshot(
+        self,
+    ) -> tuple[str, str, list[str], str]:
+        desktop = self._discord_desktop.snapshot()
+
+        if desktop.accessibility_ready:
+            return (
+                desktop.server,
+                desktop.channel,
+                list(desktop.messages),
+                "desktop",
+            )
+
+        server, channel, messages = (
+            self._chrome_bridge.discord_message_snapshot()
+        )
+        return server, channel, messages, "web"
+
     def toggle_discord_mute(self) -> bool:
+        desktop = self._discord_desktop.snapshot()
+
+        if desktop.accessibility_ready:
+            return self._discord_desktop.enqueue_command("discord_mute")
+
         return self._chrome_bridge.enqueue_discord_command("discord_mute")
 
     def toggle_discord_deafen(self) -> bool:
+        desktop = self._discord_desktop.snapshot()
+
+        if desktop.accessibility_ready:
+            return self._discord_desktop.enqueue_command("discord_deafen")
+
         return self._chrome_bridge.enqueue_discord_command("discord_deafen")
 
     async def get_state(self) -> MediaState | None:
@@ -558,8 +654,8 @@ class SpotifyController:
                 ),
                 position_seconds=chrome_tab.position_seconds,
                 duration_seconds=chrome_tab.duration_seconds,
-                shuffle_active=False,
-                repeat_mode="None",
+                shuffle_active=chrome_tab.spotify_shuffle_active,
+                repeat_mode=chrome_tab.spotify_repeat_mode,
             )
 
         session = await self._select_active_media_session()
@@ -910,10 +1006,10 @@ class SpotifyController:
             f"No Cover Art Archive image for "
             f"{title!r} / {artist!r} / {album!r}"
         )
-        return self._make_placeholder_bytes_sync(
-            self._current_application_name,
-            title,
-        )
+        # Keep the artwork already displayed when no genuine cover exists.
+        # Returning None prevents a generated placeholder from replacing it
+        # or being cached as album artwork.
+        return None
 
     @staticmethod
     def _image_to_rgb565(raw: bytes, width: int, height: int) -> bytes:

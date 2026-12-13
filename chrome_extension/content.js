@@ -221,6 +221,99 @@
     return connectedPhrases.some((phrase) => text.includes(phrase));
   }
 
+  function discordChannelSnapshot() {
+    if (!location.hostname.endsWith("discord.com")) {
+      return {
+        server: "",
+        channel: "",
+        messages: [],
+      };
+    }
+
+    const titleCandidates = [
+      'header [class*="title"]',
+      'header h1',
+      '[class*="chatContent"] header [class*="title"]',
+      '[aria-label*="channel" i][role="button"]',
+    ];
+
+    let channel = "";
+    for (const selector of titleCandidates) {
+      const element = document.querySelector(selector);
+      const text = cleanSpotifyText(
+        element?.getAttribute("aria-label") ||
+        element?.textContent ||
+        ""
+      );
+      if (text) {
+        channel = text.replace(/^#\s*/, "");
+        break;
+      }
+    }
+
+    const serverCandidates = [
+      '[class*="guildHeader"] [class*="name"]',
+      '[class*="sidebar"] header [class*="name"]',
+      'nav[aria-label*="server" i] [class*="name"]',
+    ];
+
+    let server = "";
+    for (const selector of serverCandidates) {
+      const element = document.querySelector(selector);
+      const text = cleanSpotifyText(element?.textContent || "");
+      if (text) {
+        server = text;
+        break;
+      }
+    }
+
+    const rows = Array.from(
+      document.querySelectorAll(
+        [
+          'li[id^="chat-messages-"]',
+          '[data-list-item-id^="chat-messages"]',
+          '[class*="messageListItem"]',
+        ].join(",")
+      )
+    ).filter((element) => {
+      return element instanceof HTMLElement && isVisible(element);
+    });
+
+    const messages = [];
+
+    for (const row of rows.slice(-24)) {
+      const authorElement =
+        row.querySelector('[id^="message-username-"]') ||
+        row.querySelector('[class*="username"]');
+
+      const contentElement =
+        row.querySelector('[id^="message-content-"]') ||
+        row.querySelector('[class*="messageContent"]');
+
+      const author = cleanSpotifyText(
+        authorElement?.textContent || ""
+      );
+      const body = cleanSpotifyText(
+        contentElement?.textContent || ""
+      );
+
+      if (!body) {
+        continue;
+      }
+
+      messages.push({
+        author: author || "Discord",
+        text: body,
+      });
+    }
+
+    return {
+      server,
+      channel,
+      messages: messages.slice(-8),
+    };
+  }
+
   function discordStatus() {
     if (!location.hostname.endsWith("discord.com")) {
       return {
@@ -322,13 +415,21 @@
     return result;
   }
 
-  function spotifyQueueButton() {
-    const selectors = [
-      '[data-testid="control-button-queue"]',
-      'button[aria-label="Queue"]',
-      'button[aria-label*="queue" i]',
-      '[role="button"][aria-label*="queue" i]',
-    ];
+    function spotifyControlButton(kind) {
+    if (!location.hostname.includes("open.spotify.com")) {
+      return null;
+    }
+
+    const selectors = {
+      shuffle: [
+        '[data-testid="control-button-shuffle"]',
+        'button[aria-label*="shuffle" i]',
+      ],
+      repeat: [
+        '[data-testid="control-button-repeat"]',
+        'button[aria-label*="repeat" i]',
+      ],
+    }[kind] || [];
 
     for (const selector of selectors) {
       const button = document.querySelector(selector);
@@ -340,35 +441,90 @@
     return null;
   }
 
-  function spotifyQueuePanel() {
+  function spotifyShuffleActive() {
+    const button = spotifyControlButton("shuffle");
+    if (!button) return false;
+
+    const label = normalizedLabel(button);
+    return (
+      activeButtonState(button) ||
+      label.includes("disable shuffle") ||
+      label.includes("shuffle on") ||
+      label.includes("turn shuffle off")
+    );
+  }
+
+  function spotifyRepeatMode() {
+    const button = spotifyControlButton("repeat");
+    if (!button) return "None";
+
+    const label = normalizedLabel(button);
+
+    if (
+      label.includes("repeat one") ||
+      label.includes("repeat track") ||
+      label.includes("disable repeat one")
+    ) {
+      return "Track";
+    }
+
+    if (
+      label.includes("disable repeat") ||
+      label.includes("repeat all") ||
+      label.includes("repeat context")
+    ) {
+      return "List";
+    }
+
+    return activeButtonState(button) ? "List" : "None";
+  }
+
+  function spotifyQueueButton() {
     const selectors = [
-      '[data-testid="queue"]',
-      '[data-testid="queue-panel"]',
-      '[aria-label="Queue"]',
-      '[aria-label*="queue" i]',
-      'aside',
+      '[data-testid="control-button-queue"]',
+      'button[aria-label="Queue"]',
+      'button[aria-label*="queue" i]',
+      '[role="button"][aria-label*="queue" i]',
     ];
 
     for (const selector of selectors) {
-      for (const candidate of document.querySelectorAll(selector)) {
-        if (!(candidate instanceof HTMLElement) || !isVisible(candidate)) {
-          continue;
-        }
+      const button = document.querySelector(selector);
 
-        const text = (candidate.textContent || "").toLowerCase();
-        const hasTracks = Boolean(
-          candidate.querySelector(
-            [
-              '[data-testid="tracklist-row"]',
-              'a[href*="/track/"]',
-              '[role="row"]',
-            ].join(",")
-          )
-        );
+      if (
+        button instanceof HTMLElement &&
+        isVisible(button)
+      ) {
+        return button;
+      }
+    }
 
-        if (hasTracks && (text.includes("next") || text.includes("queue"))) {
-          return candidate;
-        }
+    return null;
+  }
+
+  function spotifyQueuePanel() {
+    /*
+     * Current Spotify Web queue structure:
+     *
+     * aside[aria-label="Queue"]
+     *   ul[role="treegrid"]
+     *     li[role="row"]
+     *
+     * Never fall back to playlists, recommendations, or the entire document.
+     */
+    const selectors = [
+      'aside[aria-label="Queue"]',
+      'aside[aria-label="Your queue"]',
+      'aside[aria-label*="queue" i]',
+    ];
+
+    for (const selector of selectors) {
+      const panel = document.querySelector(selector);
+
+      if (
+        panel instanceof HTMLElement &&
+        isVisible(panel)
+      ) {
+        return panel;
       }
     }
 
@@ -381,181 +537,195 @@
       .trim();
   }
 
-  function spotifyTrackText(row) {
-    /*
-     * Prefer anchors identified by their Spotify URL. Some data-testid
-     * elements wrap both the title and artist, which produced strings such as
-     * "SongArtist" or "Song Artist - Artist".
-     */
-    const trackLinks = Array.from(
-      row.querySelectorAll('a[href*="/track/"]')
-    ).filter((element) => {
-      return (
-        element instanceof HTMLElement &&
-        isVisible(element) &&
-        cleanSpotifyText(element.textContent)
-      );
-    });
+  function spotifyQueueTitle(row) {
+    const selectors = [
+      '[class*="legacy-list-row__header"] p span',
+      '[class*="legacy-list-row__header"] p',
+      '[class*="legacy-list-row__header"]',
+      '[class*="list-row-title"] span',
+      '[class*="list-row-title"]',
+      'p[class*="title"] span',
+      'p[class*="title"]',
+    ];
 
-    const title =
-      cleanSpotifyText(trackLinks[0]?.textContent) ||
-      cleanSpotifyText(
-        row.querySelector(
-          '[data-testid="track-name"]'
-        )?.textContent
-      );
+    for (const selector of selectors) {
+      const element = row.querySelector(selector);
+      const text = cleanSpotifyText(element?.textContent);
 
-    const artistLinks = Array.from(
-      row.querySelectorAll('a[href*="/artist/"]')
-    ).filter((element) => {
-      return (
-        element instanceof HTMLElement &&
-        isVisible(element)
-      );
-    });
-
-    const artists = uniqueText(
-      artistLinks
-        .map((element) =>
-          cleanSpotifyText(element.textContent)
-        )
-        .filter((artist) => {
-          return (
-            artist &&
-            artist.toLowerCase() !== title.toLowerCase()
-          );
-        }),
-      5
-    );
-
-    let artist = artists.join(", ");
-
-    /*
-     * Fallback only to an artist-specific test ID. Never use the full row or
-     * a generic wrapper because those frequently contain the title directly
-     * before the artist.
-     */
-    if (!artist) {
-      artist = cleanSpotifyText(
-        row.querySelector(
-          '[data-testid="track-row-artist-name-link"]'
-        )?.textContent
-      );
-    }
-
-    // Guard against wrappers returning "SongArtist" or "Song Artist".
-    if (title && artist) {
-      const compactTitle = title
-        .replace(/\s+/g, "")
-        .toLowerCase();
-      const compactArtist = artist
-        .replace(/\s+/g, "")
-        .toLowerCase();
-
-      if (compactArtist.startsWith(compactTitle)) {
-        const originalWithoutTitle = artist
-          .slice(title.length)
-          .replace(/^[\s\-–—|•·:]+/, "")
-          .trim();
-
-        if (originalWithoutTitle) {
-          artist = originalWithoutTitle;
-        }
+      if (text) {
+        return text;
       }
-    }
-
-    if (title && artist) {
-      return `${title} - ${artist}`;
-    }
-
-    if (title) {
-      return title;
     }
 
     return "";
   }
 
+    function spotifyQueueArtist(row, title) {
+    const titleElement =
+      row.querySelector(
+        '[class*="legacy-list-row__header"]'
+      ) ||
+      row.querySelector(
+        '[class*="list-row-title"]'
+      );
 
-  function spotifyQueueRoots() {
-    const roots = [];
+    const candidates = [];
 
-    const explicit = document.querySelectorAll(
+    for (const element of row.querySelectorAll(
       [
-        '[data-testid="queue"]',
-        '[data-testid="queue-panel"]',
-        '[aria-label="Queue"]',
-        '[aria-label*="queue" i]',
+        'a[href*="/artist/"]',
+        '[class*="legacy-list-row__subheader"]',
+        '[class*="list-row-subtitle"]',
+        '[class*="secondary"]',
+        "p",
+        "span",
       ].join(",")
+    )) {
+      if (
+        !(element instanceof HTMLElement) ||
+        !isVisible(element)
+      ) {
+        continue;
+      }
+
+      if (
+        titleElement &&
+        (
+          element === titleElement ||
+          titleElement.contains(element)
+        )
+      ) {
+        continue;
+      }
+
+      let text = cleanSpotifyText(element.textContent);
+
+      if (
+        !text ||
+        text === title ||
+        text.length > 160 ||
+        /^\d+:\d+$/.test(text) ||
+        /^(play|pause|more|remove|save|add)$/i.test(text)
+      ) {
+        continue;
+      }
+
+      if (
+        text.startsWith(title) ||
+        title.startsWith(text)
+      ) {
+        continue;
+      }
+
+      // Spotify prefixes video queue entries with:
+      // "Music video • Artist"
+      text = text
+        .replace(
+          /^music video\s*[•·\-–—|:]\s*/i,
+          ""
+        )
+        .trim();
+
+      if (text) {
+        candidates.push(text);
+      }
+    }
+
+    const ignored = new Set([
+      "now playing",
+      "next in queue",
+      "next up",
+      "queue",
+      "music video",
+    ]);
+
+    return (
+      uniqueText(candidates, 15).find((text) => {
+        return (
+          text &&
+          !ignored.has(text.toLowerCase())
+        );
+      }) || ""
     );
+  }
 
-    for (const element of explicit) {
-      if (
-        element instanceof HTMLElement &&
-        isVisible(element)
-      ) {
-        roots.push(element);
+  function spotifyTrackText(row) {
+    const title = spotifyQueueTitle(row);
+
+    if (!title) {
+      return "";
+    }
+
+    const artist = spotifyQueueArtist(row, title);
+
+    return artist
+      ? `${title} - ${artist}`
+      : title;
+  }
+
+    function spotifyQueueRows() {
+    const panel = spotifyQueuePanel();
+
+    if (!(panel instanceof HTMLElement)) {
+      return [];
+    }
+
+    /*
+     * Spotify uses separate treegrids for:
+     *   - the currently playing track;
+     *   - the upcoming queue.
+     *
+     * Read every visible row in the Queue sidebar instead of selecting only
+     * the first treegrid.
+     */
+    const allRows = Array.from(
+      panel.querySelectorAll('li[role="row"]')
+    ).filter((row) => {
+      return (
+        row instanceof HTMLElement &&
+        isVisible(row)
+      );
+    });
+
+    const rows = allRows
+      .map((row) => {
+        return {
+          row,
+          text: spotifyTrackText(row),
+        };
+      })
+      .filter((entry) => entry.text);
+
+    /*
+     * Remove the current song when Spotify includes it before the upcoming
+     * queue. Do not assume it is the only treegrid.
+     */
+    const currentTitle = cleanSpotifyText(
+      navigator.mediaSession?.metadata?.title
+    ).toLowerCase();
+
+    if (currentTitle) {
+      const currentIndex = rows.findIndex((entry) => {
+        const title = entry.text
+          .split(" - ", 1)[0]
+          .trim()
+          .toLowerCase();
+
+        return title === currentTitle;
+      });
+
+      if (currentIndex >= 0) {
+        rows.splice(currentIndex, 1);
       }
     }
 
-    // Spotify frequently renders the queue in the right sidebar without a
-    // stable queue test ID. Add visible sidebars that contain track links.
-    for (const element of document.querySelectorAll("aside, section")) {
-      if (
-        element instanceof HTMLElement &&
-        isVisible(element) &&
-        element.querySelector('a[href*="/track/"]')
-      ) {
-        roots.push(element);
-      }
-    }
-
-    return roots.length ? roots : [document];
+    return rows;
   }
 
   function spotifyQueueItems() {
-    const results = [];
-    const visitedRows = new Set();
-
-    for (const root of spotifyQueueRoots()) {
-      const trackLinks = root.querySelectorAll(
-        'a[href*="/track/"]'
-      );
-
-      for (const trackLink of trackLinks) {
-        if (
-          !(trackLink instanceof HTMLElement) ||
-          !isVisible(trackLink)
-        ) {
-          continue;
-        }
-
-        const row =
-          trackLink.closest(
-            [
-              '[data-testid="tracklist-row"]',
-              '[role="row"]',
-              'li',
-            ].join(",")
-          ) || trackLink.parentElement;
-
-        if (
-          !(row instanceof HTMLElement) ||
-          visitedRows.has(row)
-        ) {
-          continue;
-        }
-
-        visitedRows.add(row);
-
-        const text = spotifyTrackText(row);
-
-        if (text) {
-          results.push(text);
-        }
-      }
-    }
-
-    return uniqueText(results, 30);
+    return spotifyQueueRows()
+      .map((entry) => entry.text)
+      .slice(0, 250);
   }
 
 
@@ -628,6 +798,7 @@
     const element = chooseMediaElement();
     const metadata = mediaMetadata();
     const discord = discordStatus();
+    const discordChannel = discordChannelSnapshot();
     const queue = queueSnapshot();
     logDiscordState(discord);
 
@@ -647,10 +818,15 @@
       discord_muted: discord.muted,
       discord_deafened: discord.deafened,
       discord_evidence: discord.evidence || "",
+      discord_server: discordChannel.server,
+      discord_channel: discordChannel.channel,
+      discord_messages: discordChannel.messages,
       queue_source: queue.source,
       queue_available: queue.available,
       queue_status: queue.status,
       queue_items: queue.items,
+      spotify_shuffle_active: spotifyShuffleActive(),
+      spotify_repeat_mode: spotifyRepeatMode(),
     };
   }
 
@@ -679,32 +855,10 @@
     }
 
     if (location.hostname.includes("open.spotify.com")) {
-      const panel = spotifyQueuePanel();
-      const root = panel || document;
-
-      return Array.from(
-        root.querySelectorAll(
-          [
-            '[data-testid="tracklist-row"]',
-            '[role="row"]',
-          ].join(",")
-        )
-      ).filter((row) => {
-        return (
-          row instanceof HTMLElement &&
-          isVisible(row) &&
-          Boolean(
-            row.querySelector(
-              [
-                '[data-testid="internal-track-link"]',
-                'a[href*="/track/"]',
-              ].join(",")
-            )
-          )
-        );
-      });
+      return spotifyQueueRows().map(
+        (entry) => entry.row
+      );
     }
-
     return [];
   }
 
@@ -725,37 +879,77 @@
     }
   }
 
-  async function activateQueueItem(index) {
+    async function activateQueueItem(index) {
     await ensureSpotifyQueueVisible();
 
     const elements = queueElements();
     const target = elements[index];
 
     if (!(target instanceof HTMLElement)) {
+      console.warn(
+        "[Universal Media Controller] Queue row not found:",
+        index,
+        elements.length
+      );
       return false;
     }
 
-    const clickable =
-      target.querySelector(
-        [
-          '[data-testid="internal-track-link"]',
-          'a[href*="/track/"]',
-          "button",
-          "[role='button']",
-          "a[href]",
-        ].join(",")
-      ) || target;
-
-    if (!(clickable instanceof HTMLElement)) {
-      return false;
-    }
-
-    clickable.scrollIntoView({
+    target.scrollIntoView({
       block: "center",
       behavior: "auto",
     });
 
-    clickable.click();
+    /*
+     * Spotify's current Queue uses LI[role="row"] elements.
+     * A normal .click() on an inner element may only focus/select it.
+     * Playback behaves like activating a desktop track row, so send a
+     * double-click to the row's main interactive/title area.
+     */
+    const clickable =
+      target.querySelector(
+        [
+          '[class*="legacy-list-row__interactive"]',
+          '[class*="legacy-list-row-title"]',
+          '[class*="list-row-title"]',
+        ].join(",")
+      ) || target;
+
+    const rect = clickable.getBoundingClientRect();
+    const clientX = Math.round(rect.left + rect.width / 2);
+    const clientY = Math.round(rect.top + rect.height / 2);
+
+    const eventOptions = {
+      bubbles: true,
+      cancelable: true,
+      view: window,
+      clientX,
+      clientY,
+      button: 0,
+      buttons: 1,
+    };
+
+    clickable.dispatchEvent(
+      new MouseEvent("mousedown", eventOptions)
+    );
+    clickable.dispatchEvent(
+      new MouseEvent("mouseup", eventOptions)
+    );
+    clickable.dispatchEvent(
+      new MouseEvent("click", eventOptions)
+    );
+    clickable.dispatchEvent(
+      new MouseEvent("dblclick", {
+        ...eventOptions,
+        detail: 2,
+      })
+    );
+
+    console.info(
+      "[Universal Media Controller] Activated queue row",
+      index,
+      cleanSpotifyText(target.textContent)
+    );
+
     return true;
   }
 
@@ -821,6 +1015,20 @@
         ".skipControl__previous",
         '[aria-label*="Previous"]',
       ]);
+    }
+
+    if (command === "shuffle_toggle") {
+      const button = spotifyControlButton("shuffle");
+      if (!button) return false;
+      button.click();
+      return true;
+    }
+
+    if (command === "repeat_cycle") {
+      const button = spotifyControlButton("repeat");
+      if (!button) return false;
+      button.click();
+      return true;
     }
 
     if (command === "mute") {

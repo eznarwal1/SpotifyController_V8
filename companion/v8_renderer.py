@@ -1,29 +1,32 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
-from pathlib import Path
 import os
 import struct
-from typing import Iterable
+from collections.abc import Iterable
+from functools import lru_cache
+from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
+from metadata_renderer import ui_background_crop
 
-
-WIDTH = 470
-HEIGHT = 160
+WIDTH = 600
+HEIGHT = 300
 
 
 def _fonts() -> Iterable[Path]:
     root = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts"
     for name in (
-        "segoeui.ttf",
+        "ARIALUNI.ttf",
         "msyh.ttc",
         "malgun.ttf",
         "meiryo.ttc",
+        "segoeui.ttf",
+        "arial.ttf",
     ):
         yield root / name
 
 
+@lru_cache(maxsize=8)
 def _font(size: int):
     for path in _fonts():
         if path.exists():
@@ -75,10 +78,11 @@ def render_view(
     queue_status: str,
     mixer: list,
     mixer_index: int,
-    notifications: list[str],
-    dashboard,
     themes: list[tuple[str, dict]],
     theme_index: int,
+    lyric_lines: tuple[str, ...] = (),
+    lyric_active_index: int = -1,
+    lyric_status: str = "",
 ) -> bytes:
     bg = tuple(theme["background"])
     panel = tuple(theme["panel"])
@@ -86,22 +90,60 @@ def render_view(
     secondary = tuple(theme["secondary"])
     accent = tuple(theme["accent"])
 
-    image = Image.new("RGB", (WIDTH, HEIGHT), bg)
+    image = (
+        ui_background_crop(100, 90, WIDTH, HEIGHT)
+        if view == "lyrics"
+        else Image.new("RGB", (WIDTH, HEIGHT), bg)
+    )
     draw = ImageDraw.Draw(image)
     title_font = _font(24)
     row_font = _font(17)
     small_font = _font(14)
-
+    lyric_font = _font(22)
     headings = {
         "queue": "Queue",
-        "mixer": "Application Mixer",
-        "notifications": "Notifications",
-        "themes": "Themes",
+        "lyrics": "Lyrics",
     }
-    draw.text((8, 4), headings.get(view, "Now Playing"), fill=primary, font=title_font)
-    draw.line((8, 36, WIDTH - 8, 36), fill=panel, width=2)
+    if view == "lyrics":
+        title_font = _font(28)
+        draw.text(
+            (18, 4),
+            "Lyrics",
+            fill=primary,
+            font=title_font,
+        )
+        draw.line((18, 42, WIDTH - 18, 42), fill=panel, width=2)
+    else:
+        draw.text((8, 4), headings.get(view, "Now Playing"), fill=primary, font=title_font)
+        draw.line((8, 36, WIDTH - 8, 36), fill=panel, width=2)
 
-    if view == "queue":
+    if view == "lyrics":
+        if not lyric_lines:
+            message = lyric_status or "Lyrics unavailable"
+            message = _truncate(draw, message, WIDTH - 24, row_font)
+            draw.text(
+                (18, 82),
+                message,
+                fill=secondary,
+                font=lyric_font,
+            )
+        else:
+            active = max(0, min(lyric_active_index, len(lyric_lines) - 1))
+            start = max(0, active - 2)
+            start = min(start, max(0, len(lyric_lines) - 6))
+            visible = range(start, min(len(lyric_lines), start + 6))
+            y = 55
+            for index in visible:
+                line = _truncate(draw, lyric_lines[index], WIDTH - 36, lyric_font)
+                draw.text(
+                    (18, y),
+                    line,
+                    fill=accent if index == active else secondary,
+                    font=lyric_font,
+                )
+                y += 40
+
+    elif view == "queue":
         source_text = queue_source or "Current source"
         draw.text(
             (12, 42),
@@ -129,45 +171,13 @@ def render_view(
                 text = _truncate(draw, prefix + item, WIDTH - 24, row_font)
                 draw.text((12, y), text, fill=accent if selected else primary, font=row_font)
 
-    elif view == "mixer":
-        if not mixer:
-            draw.text((12, 58), "No application audio sessions.", fill=secondary, font=row_font)
-        else:
-            start = max(0, min(mixer_index, len(mixer) - 1) - 2)
-            for row, item in enumerate(mixer[start:start + 3]):
-                index = start + row
-                y = 48 + row * 32
-                selected = index == mixer_index % len(mixer)
-                if selected:
-                    draw.rounded_rectangle((6, y - 2, WIDTH - 6, y + 26), radius=7, fill=panel)
-                mute = " M" if item.muted else ""
-                label = f"{item.name}{mute}"
-                label = _truncate(draw, label, 330, row_font)
-                draw.text((12, y), label, fill=accent if selected else primary, font=row_font)
-                draw.text((390, y), f"{item.volume:3d}%", fill=secondary, font=row_font)
+    # themes page removed; themes data is not rendered as a page
 
-    elif view == "notifications":
-        if not notifications:
-            draw.text((12, 58), "No active notifications.", fill=secondary, font=row_font)
-        else:
-            for row, text in enumerate(notifications[-3:]):
-                y = 50 + row * 31
-                draw.rounded_rectangle((8, y - 3, WIDTH - 8, y + 24), radius=7, fill=panel)
-                draw.text((16, y), _truncate(draw, text, WIDTH - 34, row_font), fill=primary, font=row_font)
-
-
-    elif view == "themes":
-        for row, (_key, data) in enumerate(themes):
-            y = 50 + row * 35
-            selected = row == theme_index
-            if selected:
-                draw.rounded_rectangle((8, y - 4, WIDTH - 8, y + 27), radius=8, fill=panel)
-            draw.text((18, y), data["name"], fill=accent if selected else primary, font=row_font)
-
-    draw.text(
-        (8, HEIGHT - 18),
-        "Use the on-screen controls below",
-        fill=secondary,
-        font=small_font,
-    )
+    if view != "lyrics":
+        draw.text(
+            (8, HEIGHT - 18),
+            "Use the on-screen controls below",
+            fill=secondary,
+            font=small_font,
+        )
     return _rgb565(image)

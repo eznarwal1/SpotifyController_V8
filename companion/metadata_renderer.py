@@ -1,13 +1,12 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
-from pathlib import Path
 import os
 import struct
 import threading
+from dataclasses import dataclass
+from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
-
 
 PANEL_WIDTH = 470
 PANEL_HEIGHT = 118
@@ -271,6 +270,16 @@ def _background_crop(
     return background.crop(
         (x, y, x + width, y + height)
     )
+
+
+def ui_background_crop(
+    x: int,
+    y: int,
+    width: int,
+    height: int,
+) -> Image.Image:
+    """Return a copy of the exact background region shown by the display."""
+    return _background_crop(x, y, width, height)
 
 
 def render_metadata_panel(metadata: MetadataPanel) -> bytes:
