@@ -5,13 +5,14 @@ from pathlib import Path
 
 def main() -> None:
     repository = Path(__file__).resolve().parents[2]
-    source = (
+    firmware_source = (
         repository
         / "CrowPanel Firmware"
         / "CrowPanelSpotify V2"
         / "src"
-        / "SpotifyUI.cpp"
-    ).read_text(encoding="utf-8")
+    )
+    source = (firmware_source / "SpotifyUI.cpp").read_text(encoding="utf-8")
+    pages = (firmware_source / "SpotifyUIPages.cpp").read_text(encoding="utf-8")
 
     required = (
         "bool queueStateChanged(",
@@ -26,9 +27,9 @@ def main() -> None:
     for marker in required:
         assert marker in source, marker
 
-    visibility = source[
-        source.index("void SpotifyUI::updatePageVisibility()"):
-        source.index("void SpotifyUI::updateNativeQueue()")
+    visibility = pages[
+        pages.index("void SpotifyUI::updatePageVisibility()"):
+        pages.index("\n}", pages.index("void SpotifyUI::updatePageVisibility()"))
     ]
     assert "lv_obj_move_background(backgroundImageObject_);" not in visibility
 
