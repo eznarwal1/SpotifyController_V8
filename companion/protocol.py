@@ -7,7 +7,6 @@ from typing import Any
 
 from ui_state import AppState
 
-
 PROTOCOL_MAGIC = b"SPV2"
 PROTOCOL_VERSION = 2
 PACKET_TYPE_ARTWORK_RGB565 = 1
@@ -48,7 +47,19 @@ def make_state_message(state: AppState) -> str:
         "battery_percent": max(0, min(100, int(state.battery_percent))),
         "battery_charging": bool(state.battery_charging),
         "view_mode": getattr(state, "view_mode", "now_playing"),
-        "notification_text": getattr(state, "notification_text", ""),
+        "queue_source": getattr(state, "queue_source", ""),
+        "queue_entries": list(getattr(state, "queue_entries", []))[:8],
+        "queue_selected_index": max(
+            0,
+            int(getattr(state, "queue_selected_index", 0)),
+        ),
+        "mixer_entries": list(getattr(state, "mixer_entries", []))[:8],
+        "mixer_volumes": list(getattr(state, "mixer_volumes", []))[:8],
+        "mixer_muted": list(getattr(state, "mixer_muted", []))[:8],
+        "mixer_selected_index": max(
+            0,
+            int(getattr(state, "mixer_selected_index", 0)),
+        ),
     }
     return json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
 
@@ -97,7 +108,14 @@ def parse_command_message(line: str) -> dict[str, Any] | None:
     except json.JSONDecodeError:
         return None
 
-    if not isinstance(message, dict) or message.get("type") != "command":
+    if not isinstance(message, dict):
+        return None
+
+    if message.get("type") == "event":
+        event = message.get("event")
+        return message if isinstance(event, str) and event.strip() else None
+
+    if message.get("type") != "command":
         return None
 
     command = message.get("command")

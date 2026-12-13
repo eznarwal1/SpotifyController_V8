@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
+from app_paths import data_dir
 
-CACHE_DIR = Path(__file__).resolve().parent / "artwork_cache"
+CACHE_DIR = data_dir() / "artwork_cache"
 
 
 def main() -> None:

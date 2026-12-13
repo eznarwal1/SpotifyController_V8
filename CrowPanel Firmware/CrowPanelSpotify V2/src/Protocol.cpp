@@ -248,9 +248,99 @@ void Protocol::processJsonLine()
     state.viewMode = static_cast<const char*>(
         document["view_mode"] | "now_playing"
     );
-    state.notificationText = static_cast<const char*>(
-        document["notification_text"] | ""
+    state.queueSource = static_cast<const char*>(
+        document["queue_source"] | ""
     );
+    state.queueCount = 0;
+
+    JsonArray queueEntries =
+        document["queue_entries"].as<JsonArray>();
+
+    for (JsonVariant entry : queueEntries)
+    {
+        if (
+            state.queueCount >=
+            AppState::MAX_QUEUE_ENTRIES
+        )
+        {
+            break;
+        }
+
+        state.queueEntries[state.queueCount] =
+            static_cast<const char*>(entry | "");
+        ++state.queueCount;
+    }
+
+    const int selectedQueueIndex =
+        document["queue_selected_index"] | 0;
+
+    if (state.queueCount == 0)
+    {
+        state.queueSelectedIndex = 0;
+    }
+    else
+    {
+        state.queueSelectedIndex = static_cast<uint8_t>(
+            constrain(
+                selectedQueueIndex,
+                0,
+                static_cast<int>(state.queueCount) - 1
+            )
+        );
+    }
+    state.mixerCount = 0;
+
+    JsonArray mixerEntries =
+        document["mixer_entries"].as<JsonArray>();
+    JsonArray mixerVolumes =
+        document["mixer_volumes"].as<JsonArray>();
+    JsonArray mixerMuted =
+        document["mixer_muted"].as<JsonArray>();
+
+    for (JsonVariant entry : mixerEntries)
+    {
+        if (
+            state.mixerCount >=
+            AppState::MAX_MIXER_ENTRIES
+        )
+        {
+            break;
+        }
+
+        state.mixerEntries[state.mixerCount] =
+            static_cast<const char*>(entry | "");
+
+        const uint8_t index = state.mixerCount;
+        state.mixerVolumes[index] = static_cast<uint8_t>(
+            constrain(
+                mixerVolumes[index] | 0,
+                0,
+                100
+            )
+        );
+        state.mixerMuted[index] =
+            mixerMuted[index] | false;
+
+        ++state.mixerCount;
+    }
+
+    const int selectedMixerIndex =
+        document["mixer_selected_index"] | 0;
+
+    if (state.mixerCount == 0)
+    {
+        state.mixerSelectedIndex = 0;
+    }
+    else
+    {
+        state.mixerSelectedIndex = static_cast<uint8_t>(
+            constrain(
+                selectedMixerIndex,
+                0,
+                static_cast<int>(state.mixerCount) - 1
+            )
+        );
+    }
     state.receivedAtMs = millis();
 
     ui_.applyState(state);

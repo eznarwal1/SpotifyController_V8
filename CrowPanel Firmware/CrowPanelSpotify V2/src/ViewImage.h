@@ -6,8 +6,8 @@
 class ViewImage
 {
 public:
-    static constexpr uint16_t WIDTH = 470;
-    static constexpr uint16_t HEIGHT = 160;
+    static constexpr uint16_t WIDTH = 600;
+    static constexpr uint16_t HEIGHT = 300;
     static constexpr size_t BYTE_COUNT =
         static_cast<size_t>(WIDTH) * HEIGHT * 2U;
 
@@ -18,7 +18,7 @@ public:
     bool beginReceive(uint16_t width, uint16_t height, uint32_t length);
     uint8_t* receiveBuffer();
     void commit();
-    void applyPending();
+    bool applyPending();
     void cancel();
 
 private:

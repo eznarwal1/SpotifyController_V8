@@ -1,13 +1,13 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import logging
 import threading
 import time
+from dataclasses import dataclass
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import urlparse
-
 
 HOST = "127.0.0.1"
 PORT = 8765
@@ -32,10 +32,15 @@ class ChromeTab:
     discord_muted: bool
     discord_deafened: bool
     discord_evidence: str
+    discord_server: str
+    discord_channel: str
+    discord_messages: list[str]
     queue_source: str
     queue_available: bool
     queue_status: str
     queue_items: list[str]
+    spotify_shuffle_active: bool
+    spotify_repeat_mode: str
     received_at: float
 
     @property
@@ -147,6 +152,7 @@ class ChromeBridge:
                         raise ValueError("tabs must be a list")
                     bridge.update_tabs(tabs)
                 except Exception as exc:
+                    logging.exception("ChromeBridge: failed to process /tabs POST")
                     self._send_json(
                         400,
                         {
@@ -216,13 +222,30 @@ class ChromeBridge:
                 discord_muted=bool(raw.get("discord_muted", False)),
                 discord_deafened=bool(raw.get("discord_deafened", False)),
                 discord_evidence=str(raw.get("discord_evidence", "")),
+                discord_server=str(raw.get("discord_server", "")),
+                discord_channel=str(raw.get("discord_channel", "")),
+                discord_messages=[
+                    (
+                        f"{str(item.get('author', '')).strip()}: "
+                        f"{str(item.get('text', '')).strip()}"
+                    ).strip(": ")
+                    for item in raw.get("discord_messages", [])
+                    if isinstance(item, dict)
+                    and str(item.get("text", "")).strip()
+                ][:8],
                 queue_source=str(raw.get("queue_source", "")),
                 queue_available=bool(raw.get("queue_available", False)),
                 queue_status=str(raw.get("queue_status", "")),
                 queue_items=[
                     str(item) for item in raw.get("queue_items", [])
                     if str(item).strip()
-                ][:30],
+                ][:250],
+                spotify_shuffle_active=bool(
+                    raw.get("spotify_shuffle_active", False)
+                ),
+                spotify_repeat_mode=str(
+                    raw.get("spotify_repeat_mode", "None")
+                ),
                 received_at=now,
             )
 
@@ -244,14 +267,10 @@ class ChromeBridge:
 
             tabs = list(self._tabs.values())
 
-        return sorted(
-            tabs,
-            key=lambda tab: (
-                not tab.playing,
-                tab.source_label.casefold(),
-                tab.tab_id,
-            ),
-        )
+        # Keep source-switch order stable when playback moves between tabs.
+        # Tab IDs remain fixed for the lifetime of each Chrome tab, while
+        # playing state and media titles change constantly.
+        return sorted(tabs, key=lambda tab: tab.tab_id)
 
     def get_tab(self, tab_id: int) -> ChromeTab | None:
         for tab in self.list_tabs():
@@ -357,6 +376,19 @@ class ChromeBridge:
             tab.discord_call_active,
             tab.discord_muted,
             tab.discord_deafened,
+        )
+
+    def discord_message_snapshot(
+        self,
+    ) -> tuple[str, str, list[str]]:
+        tab = self.get_discord_tab()
+        if tab is None:
+            return "", "", []
+
+        return (
+            tab.discord_server,
+            tab.discord_channel,
+            list(tab.discord_messages),
         )
 
     def enqueue_discord_command(self, command: str) -> bool:

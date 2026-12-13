@@ -1,7 +1,5 @@
 #include "SpotifyUI.h"
 
-#include "Controls.h"
-
 SpotifyUI* SpotifyUI::instance_ = nullptr;
 
 namespace
@@ -10,12 +8,84 @@ constexpr uint32_t BACKGROUND_COLOR = 0x121212;
 constexpr uint32_t PANEL_COLOR = 0x282828;
 constexpr uint32_t SECONDARY_TEXT_COLOR = 0xB3B3B3;
 constexpr uint32_t INACTIVE_CONTROL_COLOR = 0xB3B3B3;
-constexpr uint32_t ACTIVE_CONTROL_COLOR = 0x1DB954;
 constexpr uint32_t PROGRESS_TRACK_COLOR = 0x535353;
 
 constexpr lv_coord_t ARTWORK_SIZE = 210;
 constexpr lv_coord_t ARTWORK_RADIUS = 10;
-constexpr uint32_t PROGRESS_REFRESH_MS = 33;
+
+bool queueStateChanged(
+    const AppState& previous,
+    const AppState& current
+)
+{
+    if (
+        previous.queueSource != current.queueSource ||
+        previous.queueCount != current.queueCount ||
+        previous.queueSelectedIndex != current.queueSelectedIndex
+    )
+    {
+        return true;
+    }
+
+    for (uint8_t index = 0; index < current.queueCount; ++index)
+    {
+        if (
+            previous.queueEntries[index] !=
+            current.queueEntries[index]
+        )
+        {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+bool mixerStateChanged(
+    const AppState& previous,
+    const AppState& current
+)
+{
+    if (
+        previous.mixerCount != current.mixerCount ||
+        previous.mixerSelectedIndex != current.mixerSelectedIndex
+    )
+    {
+        return true;
+    }
+
+    for (uint8_t index = 0; index < current.mixerCount; ++index)
+    {
+        if (
+            previous.mixerEntries[index] !=
+                current.mixerEntries[index] ||
+            previous.mixerVolumes[index] !=
+                current.mixerVolumes[index] ||
+            previous.mixerMuted[index] !=
+                current.mixerMuted[index]
+        )
+        {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+bool statusStateChanged(
+    const AppState& previous,
+    const AppState& current
+)
+{
+    return (
+        previous.discordCallActive != current.discordCallActive ||
+        previous.discordMuted != current.discordMuted ||
+        previous.discordDeafened != current.discordDeafened ||
+        previous.batteryPresent != current.batteryPresent ||
+        previous.batteryPercent != current.batteryPercent ||
+        previous.batteryCharging != current.batteryCharging
+    );
+}
 }
 
 SpotifyUI::SpotifyUI()
@@ -32,7 +102,9 @@ SpotifyUI::SpotifyUI()
       artworkContainer_(nullptr),
       artworkImage_(nullptr),
       artworkText_(nullptr),
+      shuffleButton_(nullptr),
       shuffleLabel_(nullptr),
+      repeatButton_(nullptr),
       repeatLabel_(nullptr),
       sourceButton_(nullptr),
       metadataImageObject_(nullptr),
@@ -58,21 +130,39 @@ SpotifyUI::SpotifyUI()
       headphoneSlash_(nullptr),
       viewButton_(nullptr),
       viewLabel_(nullptr),
+      viewBackdrop_(nullptr),
       viewImageObject_(nullptr),
       backgroundImageObject_(nullptr),
+      queuePanel_(nullptr),
+      queueHeading_(nullptr),
+      queueSourceLabel_(nullptr),
+      queueRows_{nullptr, nullptr, nullptr, nullptr},
+      mixerPanel_(nullptr),
+      mixerHeading_(nullptr),
+      mixerRows_{nullptr, nullptr, nullptr, nullptr},
+      mixerBars_{nullptr, nullptr, nullptr, nullptr},
+      discordPanel_(nullptr),
+      discordHeading_(nullptr),
+      discordChannelLabel_(nullptr),
+      discordMessageRows_{nullptr, nullptr, nullptr, nullptr, nullptr, nullptr},
+      discordPageMuteButton_(nullptr),
+      discordPageMuteLabel_(nullptr),
+      discordPageDeafenButton_(nullptr),
+      discordPageDeafenLabel_(nullptr),
       utilityPreviousButton_(nullptr),
       utilityPreviousLabel_(nullptr),
       utilitySelectButton_(nullptr),
       utilitySelectLabel_(nullptr),
       utilityNextButton_(nullptr),
       utilityNextLabel_(nullptr),
+      queueHomeButton_(nullptr),
+      queueHomeLabel_(nullptr),
       mixerDownButton_(nullptr),
       mixerDownLabel_(nullptr),
       mixerMuteButton_(nullptr),
       mixerMuteLabel_(nullptr),
       mixerUpButton_(nullptr),
       mixerUpLabel_(nullptr),
-      notificationBanner_(nullptr),
       displayedPlaying_(false),
       playPending_(false),
       expectedPlaying_(false),
@@ -84,6 +174,13 @@ SpotifyUI::SpotifyUI()
 
 void SpotifyUI::create(lv_obj_t* screen)
 {
+    lv_obj_add_event_cb(
+        screen,
+        screenGestureEvent,
+        LV_EVENT_GESTURE,
+        nullptr
+    );
+
     lv_obj_set_style_bg_color(
         screen,
         lv_color_hex(BACKGROUND_COLOR),
@@ -219,6 +316,21 @@ void SpotifyUI::create(lv_obj_t* screen)
     );
 
     lv_obj_set_pos(sourceImageObject_, 0, 0);
+    lv_obj_set_style_bg_opa(
+        sourceImageObject_,
+        LV_OPA_TRANSP,
+        LV_PART_MAIN
+    );
+    lv_obj_set_style_border_width(
+        sourceImageObject_,
+        0,
+        LV_PART_MAIN
+    );
+    lv_obj_set_style_shadow_width(
+        sourceImageObject_,
+        0,
+        LV_PART_MAIN
+    );
 
     lv_obj_add_flag(
         sourceImageObject_,
@@ -237,11 +349,44 @@ void SpotifyUI::create(lv_obj_t* screen)
         MetadataImage::HEIGHT
     );
     lv_obj_set_pos(metadataImageObject_, 290, 66);
+    lv_obj_set_style_bg_opa(
+        metadataImageObject_,
+        LV_OPA_TRANSP,
+        LV_PART_MAIN
+    );
+    lv_obj_set_style_border_width(
+        metadataImageObject_,
+        0,
+        LV_PART_MAIN
+    );
+    lv_obj_set_style_shadow_width(
+        metadataImageObject_,
+        0,
+        LV_PART_MAIN
+    );
     lv_obj_add_flag(
         metadataImageObject_,
         LV_OBJ_FLAG_HIDDEN
     );
 
+    viewBackdrop_ = lv_obj_create(screen);
+    lv_obj_set_size(
+        viewBackdrop_,
+        720,
+        340
+    );
+    lv_obj_set_pos(viewBackdrop_, 40, 70);
+    lv_obj_set_style_bg_color(
+        viewBackdrop_,
+        lv_color_hex(0x121212),
+        LV_PART_MAIN
+    );
+    lv_obj_set_style_bg_opa(viewBackdrop_, LV_OPA_TRANSP, LV_PART_MAIN);
+    lv_obj_set_style_radius(viewBackdrop_, 14, LV_PART_MAIN);
+    lv_obj_set_style_border_width(viewBackdrop_, 0, LV_PART_MAIN);
+    lv_obj_set_style_pad_all(viewBackdrop_, 0, LV_PART_MAIN);
+    lv_obj_clear_flag(viewBackdrop_, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(viewBackdrop_, LV_OBJ_FLAG_HIDDEN);
 
     viewImageObject_ = lv_img_create(screen);
     lv_obj_set_size(
@@ -249,12 +394,334 @@ void SpotifyUI::create(lv_obj_t* screen)
         ViewImage::WIDTH,
         ViewImage::HEIGHT
     );
-    lv_obj_set_pos(viewImageObject_, 290, 70);
+    lv_obj_set_pos(viewImageObject_, 100, 90);
     lv_obj_add_flag(
         viewImageObject_,
         LV_OBJ_FLAG_HIDDEN
     );
 
+
+    // V9 native Queue page. It uses LVGL labels instead of a streamed bitmap.
+    queuePanel_ = lv_obj_create(screen);
+    lv_obj_set_size(queuePanel_, 470, 160);
+    lv_obj_set_pos(queuePanel_, 290, 70);
+    // Give Queue its own compositor layer. A mostly opaque panel prevents
+    // stale Now Playing pixels from showing through while retaining a hint of
+    // the artwork background.
+    lv_obj_set_style_bg_color(
+        queuePanel_,
+        lv_color_hex(0x121212),
+        LV_PART_MAIN
+    );
+    lv_obj_set_style_bg_opa(queuePanel_, LV_OPA_90, LV_PART_MAIN);
+    lv_obj_set_style_radius(queuePanel_, 10, LV_PART_MAIN);
+    lv_obj_set_style_border_width(queuePanel_, 0, LV_PART_MAIN);
+    lv_obj_set_style_pad_all(queuePanel_, 0, LV_PART_MAIN);
+    lv_obj_clear_flag(queuePanel_, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(queuePanel_, LV_OBJ_FLAG_HIDDEN);
+
+    queueHeading_ = lv_label_create(queuePanel_);
+    lv_label_set_text(queueHeading_, "Queue");
+    lv_obj_set_pos(queueHeading_, 8, 2);
+    lv_obj_set_style_text_color(
+        queueHeading_,
+        lv_color_white(),
+        LV_PART_MAIN
+    );
+    lv_obj_set_style_text_font(
+        queueHeading_,
+        &lv_font_montserrat_14,
+        LV_PART_MAIN
+    );
+
+    queueSourceLabel_ = lv_label_create(queuePanel_);
+    lv_label_set_text(queueSourceLabel_, "");
+    lv_obj_set_width(queueSourceLabel_, 300);
+    lv_obj_set_pos(queueSourceLabel_, 160, 2);
+    lv_obj_set_style_text_align(
+        queueSourceLabel_,
+        LV_TEXT_ALIGN_RIGHT,
+        LV_PART_MAIN
+    );
+    lv_obj_set_style_text_color(
+        queueSourceLabel_,
+        lv_color_hex(0xB5BAC1),
+        LV_PART_MAIN
+    );
+
+    for (uint8_t index = 0; index < 4; ++index)
+    {
+        queueRows_[index] = lv_label_create(queuePanel_);
+        lv_obj_set_size(queueRows_[index], 454, 27);
+        lv_obj_set_pos(queueRows_[index], 8, 30 + index * 31);
+        lv_label_set_long_mode(
+            queueRows_[index],
+            LV_LABEL_LONG_DOT
+        );
+        lv_obj_set_style_pad_left(
+            queueRows_[index],
+            8,
+            LV_PART_MAIN
+        );
+        lv_obj_set_style_pad_right(
+            queueRows_[index],
+            8,
+            LV_PART_MAIN
+        );
+        lv_obj_set_style_pad_top(
+            queueRows_[index],
+            5,
+            LV_PART_MAIN
+        );
+        lv_obj_set_style_radius(
+            queueRows_[index],
+            7,
+            LV_PART_MAIN
+        );
+        lv_obj_set_style_bg_opa(
+            queueRows_[index],
+            LV_OPA_30,
+            LV_PART_MAIN
+        );
+        lv_obj_set_style_bg_color(
+            queueRows_[index],
+            lv_color_hex(0x202225),
+            LV_PART_MAIN
+        );
+        lv_obj_set_style_text_color(
+            queueRows_[index],
+            lv_color_white(),
+            LV_PART_MAIN
+        );
+    }
+
+
+
+    // V9 native Mixer page.
+    mixerPanel_ = lv_obj_create(screen);
+    lv_obj_set_size(mixerPanel_, 470, 160);
+    lv_obj_set_pos(mixerPanel_, 290, 70);
+    lv_obj_set_style_bg_opa(mixerPanel_, LV_OPA_TRANSP, LV_PART_MAIN);
+    lv_obj_set_style_border_width(mixerPanel_, 0, LV_PART_MAIN);
+    lv_obj_set_style_pad_all(mixerPanel_, 0, LV_PART_MAIN);
+    lv_obj_clear_flag(mixerPanel_, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(mixerPanel_, LV_OBJ_FLAG_HIDDEN);
+
+    mixerHeading_ = lv_label_create(mixerPanel_);
+    lv_label_set_text(mixerHeading_, "Audio Mixer");
+    lv_obj_set_pos(mixerHeading_, 8, 2);
+    lv_obj_set_style_text_color(
+        mixerHeading_,
+        lv_color_white(),
+        LV_PART_MAIN
+    );
+    lv_obj_set_style_text_font(
+        mixerHeading_,
+        &lv_font_montserrat_14,
+        LV_PART_MAIN
+    );
+
+    for (uint8_t index = 0; index < 4; ++index)
+    {
+        mixerRows_[index] = lv_label_create(mixerPanel_);
+        lv_obj_set_size(mixerRows_[index], 310, 28);
+        lv_obj_set_pos(mixerRows_[index], 8, 30 + index * 31);
+        lv_label_set_long_mode(
+            mixerRows_[index],
+            LV_LABEL_LONG_DOT
+        );
+        lv_obj_set_style_pad_left(
+            mixerRows_[index],
+            8,
+            LV_PART_MAIN
+        );
+        lv_obj_set_style_pad_top(
+            mixerRows_[index],
+            5,
+            LV_PART_MAIN
+        );
+        lv_obj_set_style_radius(
+            mixerRows_[index],
+            7,
+            LV_PART_MAIN
+        );
+        lv_obj_set_style_bg_opa(
+            mixerRows_[index],
+            LV_OPA_20,
+            LV_PART_MAIN
+        );
+        lv_obj_set_style_bg_color(
+            mixerRows_[index],
+            lv_color_hex(0x202225),
+            LV_PART_MAIN
+        );
+        lv_obj_set_style_text_color(
+            mixerRows_[index],
+            lv_color_white(),
+            LV_PART_MAIN
+        );
+
+        mixerBars_[index] = lv_bar_create(mixerPanel_);
+        lv_obj_set_size(mixerBars_[index], 125, 10);
+        lv_obj_set_pos(mixerBars_[index], 330, 39 + index * 31);
+        lv_bar_set_range(mixerBars_[index], 0, 100);
+        lv_bar_set_value(mixerBars_[index], 0, LV_ANIM_OFF);
+        lv_obj_set_style_bg_opa(
+            mixerBars_[index],
+            LV_OPA_30,
+            LV_PART_MAIN
+        );
+        lv_obj_set_style_bg_color(
+            mixerBars_[index],
+            lv_color_hex(0x4E5058),
+            LV_PART_MAIN
+        );
+        lv_obj_set_style_bg_color(
+            mixerBars_[index],
+            lv_color_hex(0x5865F2),
+            LV_PART_INDICATOR
+        );
+    }
+
+    // V9 native Discord mini-client page.
+    discordPanel_ = lv_obj_create(screen);
+    lv_obj_set_size(discordPanel_, 720, 340);
+    lv_obj_set_pos(discordPanel_, 40, 70);
+    lv_obj_set_style_bg_color(
+        discordPanel_,
+        lv_color_hex(0x1E1F22),
+        LV_PART_MAIN
+    );
+    lv_obj_set_style_bg_opa(discordPanel_, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_radius(discordPanel_, 14, LV_PART_MAIN);
+    lv_obj_set_style_border_width(discordPanel_, 0, LV_PART_MAIN);
+    lv_obj_set_style_pad_all(discordPanel_, 0, LV_PART_MAIN);
+    lv_obj_clear_flag(discordPanel_, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(discordPanel_, LV_OBJ_FLAG_HIDDEN);
+
+    discordHeading_ = lv_label_create(discordPanel_);
+    lv_label_set_text(discordHeading_, "Discord");
+    lv_obj_set_pos(discordHeading_, 22, 14);
+    lv_obj_set_style_text_font(
+        discordHeading_,
+        &lv_font_montserrat_20,
+        LV_PART_MAIN
+    );
+    lv_obj_set_style_text_color(
+        discordHeading_,
+        lv_color_hex(0xF2F3F5),
+        LV_PART_MAIN
+    );
+
+    discordChannelLabel_ = lv_label_create(discordPanel_);
+    lv_label_set_text(discordChannelLabel_, "No Discord channel");
+    lv_obj_set_width(discordChannelLabel_, 520);
+    lv_obj_set_pos(discordChannelLabel_, 150, 16);
+    lv_label_set_long_mode(
+        discordChannelLabel_,
+        LV_LABEL_LONG_DOT
+    );
+    lv_obj_set_style_text_color(
+        discordChannelLabel_,
+        lv_color_hex(0xB5BAC1),
+        LV_PART_MAIN
+    );
+
+    for (uint8_t index = 0; index < 6; ++index)
+    {
+        discordMessageRows_[index] = lv_label_create(discordPanel_);
+        lv_obj_set_size(discordMessageRows_[index], 664, 34);
+        lv_obj_set_pos(
+            discordMessageRows_[index],
+            28,
+            58 + index * 36
+        );
+        lv_label_set_long_mode(
+            discordMessageRows_[index],
+            LV_LABEL_LONG_DOT
+        );
+        lv_obj_set_style_text_color(
+            discordMessageRows_[index],
+            lv_color_hex(0xDBDEE1),
+            LV_PART_MAIN
+        );
+        lv_obj_set_style_text_font(
+            discordMessageRows_[index],
+            &lv_font_montserrat_14,
+            LV_PART_MAIN
+        );
+        lv_obj_set_style_bg_opa(
+            discordMessageRows_[index],
+            LV_OPA_20,
+            LV_PART_MAIN
+        );
+        lv_obj_set_style_bg_color(
+            discordMessageRows_[index],
+            lv_color_hex(0x2B2D31),
+            LV_PART_MAIN
+        );
+        lv_obj_set_style_radius(
+            discordMessageRows_[index],
+            7,
+            LV_PART_MAIN
+        );
+        lv_obj_set_style_pad_left(
+            discordMessageRows_[index],
+            8,
+            LV_PART_MAIN
+        );
+        lv_obj_set_style_pad_top(
+            discordMessageRows_[index],
+            7,
+            LV_PART_MAIN
+        );
+    }
+
+    discordPageMuteButton_ = lv_btn_create(discordPanel_);
+    lv_obj_set_size(discordPageMuteButton_, 150, 44);
+    lv_obj_set_pos(discordPageMuteButton_, 170, 286);
+    lv_obj_set_style_radius(
+        discordPageMuteButton_,
+        10,
+        LV_PART_MAIN
+    );
+    lv_obj_set_style_shadow_width(
+        discordPageMuteButton_,
+        0,
+        LV_PART_MAIN
+    );
+    lv_obj_add_event_cb(
+        discordPageMuteButton_,
+        discordMuteEvent,
+        LV_EVENT_RELEASED,
+        nullptr
+    );
+    discordPageMuteLabel_ = lv_label_create(discordPageMuteButton_);
+    lv_label_set_text(discordPageMuteLabel_, "Mute");
+    lv_obj_center(discordPageMuteLabel_);
+
+    discordPageDeafenButton_ = lv_btn_create(discordPanel_);
+    lv_obj_set_size(discordPageDeafenButton_, 150, 44);
+    lv_obj_set_pos(discordPageDeafenButton_, 400, 286);
+    lv_obj_set_style_radius(
+        discordPageDeafenButton_,
+        10,
+        LV_PART_MAIN
+    );
+    lv_obj_set_style_shadow_width(
+        discordPageDeafenButton_,
+        0,
+        LV_PART_MAIN
+    );
+    lv_obj_add_event_cb(
+        discordPageDeafenButton_,
+        discordDeafenEvent,
+        LV_EVENT_RELEASED,
+        nullptr
+    );
+    discordPageDeafenLabel_ = lv_label_create(discordPageDeafenButton_);
+    lv_label_set_text(discordPageDeafenLabel_, "Deafen");
+    lv_obj_center(discordPageDeafenLabel_);
 
     // Utility-page navigation. These live below the PC-rendered page, so they
     // never overlap queue/mixer content.
@@ -297,6 +764,20 @@ void SpotifyUI::create(lv_obj_t* screen)
     lv_label_set_text(utilityNextLabel_, "Next");
     lv_obj_center(utilityNextLabel_);
 
+    queueHomeButton_ = lv_btn_create(screen);
+    lv_obj_set_size(queueHomeButton_, 90, 42);
+    lv_obj_set_pos(queueHomeButton_, 650, 242);
+    lv_obj_add_event_cb(
+        queueHomeButton_,
+        queueHomeEvent,
+        LV_EVENT_RELEASED,
+        nullptr
+    );
+    queueHomeLabel_ = lv_label_create(queueHomeButton_);
+    lv_label_set_text(queueHomeLabel_, "Home");
+    lv_obj_center(queueHomeLabel_);
+    lv_obj_add_flag(queueHomeButton_, LV_OBJ_FLAG_HIDDEN);
+
     mixerDownButton_ = lv_btn_create(screen);
     lv_obj_set_size(mixerDownButton_, 56, 42);
     lv_obj_set_pos(mixerDownButton_, 645, 242);
@@ -336,48 +817,6 @@ void SpotifyUI::create(lv_obj_t* screen)
     lv_label_set_text(mixerUpLabel_, "+");
     lv_obj_center(mixerUpLabel_);
 
-    notificationBanner_ = lv_label_create(screen);
-    lv_obj_set_width(notificationBanner_, 450);
-    lv_obj_set_pos(notificationBanner_, 300, 344);
-    lv_label_set_long_mode(
-        notificationBanner_,
-        LV_LABEL_LONG_DOT
-    );
-    lv_obj_set_style_text_align(
-        notificationBanner_,
-        LV_TEXT_ALIGN_CENTER,
-        LV_PART_MAIN
-    );
-    lv_obj_set_style_text_color(
-        notificationBanner_,
-        lv_color_white(),
-        LV_PART_MAIN
-    );
-    lv_obj_set_style_bg_color(
-        notificationBanner_,
-        lv_color_hex(0x303030),
-        LV_PART_MAIN
-    );
-    lv_obj_set_style_bg_opa(
-        notificationBanner_,
-        LV_OPA_90,
-        LV_PART_MAIN
-    );
-    lv_obj_set_style_pad_all(
-        notificationBanner_,
-        8,
-        LV_PART_MAIN
-    );
-    lv_obj_set_style_radius(
-        notificationBanner_,
-        8,
-        LV_PART_MAIN
-    );
-    lv_obj_add_flag(
-        notificationBanner_,
-        LV_OBJ_FLAG_HIDDEN
-    );
-
     artworkContainer_ = lv_obj_create(screen);
     lv_obj_set_size(artworkContainer_, ARTWORK_SIZE, ARTWORK_SIZE);
     lv_obj_set_pos(artworkContainer_, 40, 70);
@@ -387,6 +826,15 @@ void SpotifyUI::create(lv_obj_t* screen)
         LV_PART_MAIN
     );
     lv_obj_set_style_border_width(artworkContainer_, 0, LV_PART_MAIN);
+
+    // The artwork bitmap is exactly the same size as this container.
+    // Remove any theme/default padding so the image can reach every edge.
+    lv_obj_set_style_pad_all(
+        artworkContainer_,
+        0,
+        LV_PART_MAIN
+    );
+
     lv_obj_set_style_radius(
         artworkContainer_,
         ARTWORK_RADIUS,
@@ -422,7 +870,10 @@ void SpotifyUI::create(lv_obj_t* screen)
         true,
         LV_PART_MAIN
     );
-    lv_obj_center(artworkImage_);
+    // Pin the 210x210 image directly to the 210x210 container instead of
+    // relying on centering. This prevents a theme/content-area offset from
+    // exposing a thin strip of the container around the artwork.
+    lv_obj_set_pos(artworkImage_, 0, 0);
     lv_obj_add_flag(artworkImage_, LV_OBJ_FLAG_HIDDEN);
 
     artworkText_ = lv_label_create(artworkContainer_);
@@ -641,23 +1092,59 @@ void SpotifyUI::create(lv_obj_t* screen)
         LV_PART_MAIN
     );
 
-    shuffleLabel_ = lv_label_create(screen);
-    lv_label_set_text(shuffleLabel_, "Shuffle");
-    lv_obj_set_pos(shuffleLabel_, 330, 378);
-    lv_obj_set_style_text_color(
-        shuffleLabel_,
-        lv_color_hex(INACTIVE_CONTROL_COLOR),
+    // Shuffle and Repeat are both status indicators and touch controls.
+    shuffleButton_ = lv_btn_create(screen);
+    lv_obj_set_size(shuffleButton_, 104, 38);
+    lv_obj_set_pos(shuffleButton_, 305, 365);
+    lv_obj_set_style_radius(shuffleButton_, 19, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(
+        shuffleButton_,
+        lv_color_hex(PANEL_COLOR),
         LV_PART_MAIN
     );
-    lv_obj_set_style_text_font(
-        shuffleLabel_,
-        &lv_font_montserrat_16,
-        LV_PART_MAIN
+    lv_obj_set_style_shadow_width(shuffleButton_, 0, LV_PART_MAIN);
+    lv_obj_set_style_border_width(shuffleButton_, 0, LV_PART_MAIN);
+    lv_obj_add_event_cb(
+        shuffleButton_,
+        shuffleEvent,
+        LV_EVENT_RELEASED,
+        nullptr
     );
 
-    repeatLabel_ = lv_label_create(screen);
+    shuffleLabel_ = lv_label_create(shuffleButton_);
+    lv_label_set_text(shuffleLabel_, "Shuffle");
+    lv_obj_set_style_text_color(
+        shuffleLabel_,
+        lv_color_hex(INACTIVE_CONTROL_COLOR),
+        LV_PART_MAIN
+    );
+    lv_obj_set_style_text_font(
+        shuffleLabel_,
+        &lv_font_montserrat_16,
+        LV_PART_MAIN
+    );
+    lv_obj_center(shuffleLabel_);
+
+    repeatButton_ = lv_btn_create(screen);
+    lv_obj_set_size(repeatButton_, 118, 38);
+    lv_obj_set_pos(repeatButton_, 622, 365);
+    lv_obj_set_style_radius(repeatButton_, 19, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(
+        repeatButton_,
+        lv_color_hex(PANEL_COLOR),
+        LV_PART_MAIN
+    );
+    lv_obj_set_style_shadow_width(repeatButton_, 0, LV_PART_MAIN);
+    lv_obj_set_style_border_width(repeatButton_, 0, LV_PART_MAIN);
+    lv_obj_add_event_cb(
+        repeatButton_,
+        repeatEvent,
+        LV_EVENT_RELEASED,
+        nullptr
+    );
+
+    repeatLabel_ = lv_label_create(repeatButton_);
     lv_label_set_text(repeatLabel_, "Repeat");
-    lv_obj_set_pos(repeatLabel_, 650, 378);
     lv_obj_set_style_text_color(
         repeatLabel_,
         lv_color_hex(INACTIVE_CONTROL_COLOR),
@@ -668,6 +1155,7 @@ void SpotifyUI::create(lv_obj_t* screen)
         &lv_font_montserrat_16,
         LV_PART_MAIN
     );
+    lv_obj_center(repeatLabel_);
 
     // Discord voice connection status.
     voiceStatusDot_ = lv_obj_create(screen);
@@ -1166,47 +1654,137 @@ void SpotifyUI::attachBackgroundImage(
 
 void SpotifyUI::applyState(const AppState& state)
 {
+    const AppState previous = state_;
+    const bool firstState = previous.receivedAtMs == 0;
+
+    const bool pageChanged =
+        firstState ||
+        previous.viewMode != state.viewMode;
+
+    const bool metadataChanged =
+        firstState ||
+        previous.spotifyConnected != state.spotifyConnected ||
+        previous.title != state.title ||
+        previous.artist != state.artist ||
+        previous.album != state.album;
+
+    const bool sourceChanged =
+        firstState ||
+        previous.application != state.application;
+
+    const bool playbackChanged =
+        firstState ||
+        previous.playing != state.playing;
+
+    const bool modeChanged =
+        firstState ||
+        previous.shuffle != state.shuffle ||
+        previous.repeat != state.repeat;
+
+    const bool statusChanged =
+        firstState ||
+        statusStateChanged(previous, state);
+
+    const bool queueChanged =
+        firstState ||
+        queueStateChanged(previous, state);
+
+    const bool mixerChanged =
+        firstState ||
+        mixerStateChanged(previous, state);
+
+    const bool progressChanged =
+        firstState ||
+        previous.positionMs != state.positionMs ||
+        previous.durationMs != state.durationMs ||
+        previous.playing != state.playing;
+
     state_ = state;
 
-    updatePageVisibility();
-
-    if (state.spotifyConnected)
+    if (pageChanged)
     {
-        lv_label_set_text(
-            title_,
-            state.title.length() > 0 ? state.title.c_str() : "Unknown title"
-        );
-        lv_label_set_text(
-            artist_,
-            state.artist.length() > 0 ? state.artist.c_str() : "Unknown artist"
-        );
-        lv_label_set_text(
-            album_,
-            state.album.length() > 0 ? state.album.c_str() : "Unknown album"
-        );
-    }
-    else
-    {
-        lv_label_set_text(title_, "Media not connected");
-        lv_label_set_text(artist_, "Start playback on your computer");
-        lv_label_set_text(album_, "");
+        updatePageVisibility();
     }
 
-    updateSourceButton();
-
-    if (!playPending_)
+    if (metadataChanged)
     {
-        updatePlayPauseIcon(state.playing);
-    }
-    else if (state.playing == expectedPlaying_)
-    {
-        updatePlayPauseIcon(state.playing);
-        setPlayPending(false);
+        if (state.spotifyConnected)
+        {
+            lv_label_set_text(
+                title_,
+                state.title.length() > 0
+                    ? state.title.c_str()
+                    : "Unknown title"
+            );
+            lv_label_set_text(
+                artist_,
+                state.artist.length() > 0
+                    ? state.artist.c_str()
+                    : "Unknown artist"
+            );
+            lv_label_set_text(
+                album_,
+                state.album.length() > 0
+                    ? state.album.c_str()
+                    : "Unknown album"
+            );
+        }
+        else
+        {
+            lv_label_set_text(title_, "Media not connected");
+            lv_label_set_text(
+                artist_,
+                "Start playback on your computer"
+            );
+            lv_label_set_text(album_, "");
+        }
     }
 
-    updateModeIndicators();
-    updateStatusArea();
-    updateProgressNow(true);
+    if (sourceChanged)
+    {
+        updateSourceButton();
+    }
+
+    if (playbackChanged || playPending_)
+    {
+        if (!playPending_)
+        {
+            updatePlayPauseIcon(state.playing);
+        }
+        else if (state.playing == expectedPlaying_)
+        {
+            updatePlayPauseIcon(state.playing);
+            setPlayPending(false);
+        }
+    }
+
+    if (modeChanged)
+    {
+        updateModeIndicators();
+    }
+
+    if (statusChanged)
+    {
+        updateStatusArea();
+        updateNativeDiscord();
+    }
+
+    if (queueChanged)
+    {
+        updateNativeQueue();
+        updateNativeDiscord();
+    }
+
+    if (mixerChanged)
+    {
+        updateNativeMixer();
+    }
+
+    if (progressChanged)
+    {
+        updateProgressNow(true);
+    }
+
 }
 
 void SpotifyUI::updateSourceButton()
@@ -1241,591 +1819,4 @@ void SpotifyUI::setObjectVisible(
     {
         lv_obj_add_flag(object, LV_OBJ_FLAG_HIDDEN);
     }
-}
-
-void SpotifyUI::updatePageVisibility()
-{
-    const bool nowPlaying =
-        state_.viewMode.equalsIgnoreCase("now_playing");
-    const bool utilityPage = !nowPlaying;
-
-    if (backgroundImageObject_ != nullptr)
-    {
-        lv_obj_move_background(backgroundImageObject_);
-    }
-
-    // Navigation stays available on every page.
-    setObjectVisible(viewButton_, true);
-    setObjectVisible(sourceButton_, true);
-
-    // Artwork, metadata, playback controls, progress, Discord controls,
-    // and status all share the Now Playing page.
-    setObjectVisible(artworkContainer_, nowPlaying);
-    setObjectVisible(metadataImageObject_, nowPlaying);
-    setObjectVisible(previousButton_, nowPlaying);
-    setObjectVisible(playButton_, nowPlaying);
-    setObjectVisible(nextButton_, nowPlaying);
-    setObjectVisible(progressBar_, nowPlaying);
-    setObjectVisible(elapsed_, nowPlaying);
-    setObjectVisible(duration_, nowPlaying);
-    setObjectVisible(shuffleLabel_, nowPlaying);
-    setObjectVisible(repeatLabel_, nowPlaying);
-    setObjectVisible(voiceStatusDot_, nowPlaying);
-    setObjectVisible(statusLabel_, nowPlaying);
-    setObjectVisible(batteryLabel_, nowPlaying);
-    setObjectVisible(discordMuteButton_, nowPlaying);
-    setObjectVisible(discordDeafenButton_, nowPlaying);
-
-    // Queue, Mixer, Notifications, Dashboard, and Themes use the bitmap page.
-    setObjectVisible(viewImageObject_, utilityPage);
-
-    const bool queuePage =
-        state_.viewMode.equalsIgnoreCase("queue");
-    const bool mixerPage =
-        state_.viewMode.equalsIgnoreCase("mixer");
-    const bool selectableUtility =
-        queuePage ||
-        mixerPage ||
-        state_.viewMode.equalsIgnoreCase("themes");
-
-    setObjectVisible(
-        utilityPreviousButton_,
-        selectableUtility
-    );
-    setObjectVisible(
-        utilitySelectButton_,
-        selectableUtility
-    );
-    setObjectVisible(
-        utilityNextButton_,
-        selectableUtility
-    );
-
-    setObjectVisible(mixerDownButton_, mixerPage);
-    setObjectVisible(mixerMuteButton_, mixerPage);
-    setObjectVisible(mixerUpButton_, mixerPage);
-
-    const bool showNotification =
-        nowPlaying &&
-        !state_.notificationText.isEmpty();
-
-    setObjectVisible(
-        notificationBanner_,
-        showNotification
-    );
-
-    if (showNotification)
-    {
-        lv_label_set_text(
-            notificationBanner_,
-            state_.notificationText.c_str()
-        );
-    }
-
-    if (nowPlaying)
-    {
-        lv_label_set_text(viewLabel_, "Now");
-    }
-    else if (state_.viewMode.equalsIgnoreCase("queue"))
-    {
-        lv_label_set_text(viewLabel_, "Queue");
-    }
-    else if (state_.viewMode.equalsIgnoreCase("mixer"))
-    {
-        lv_label_set_text(viewLabel_, "Mixer");
-    }
-    else if (state_.viewMode.equalsIgnoreCase("notifications"))
-    {
-        lv_label_set_text(viewLabel_, "Alerts");
-    }
-    else if (state_.viewMode.equalsIgnoreCase("themes"))
-    {
-        lv_label_set_text(viewLabel_, "Themes");
-    }
-    else
-    {
-        lv_label_set_text(viewLabel_, "View");
-    }
-}
-
-void SpotifyUI::updateStatusArea()
-{
-    const lv_color_t connectedColor = lv_color_hex(0x23A55A);
-    const lv_color_t disconnectedColor = lv_color_hex(0x666666);
-    const lv_color_t normalIconColor = lv_color_white();
-    const lv_color_t disabledIconColor = lv_color_hex(0x777777);
-    const lv_color_t mutedColor = lv_color_hex(0xED4245);
-
-    lv_label_set_text(
-        statusLabel_,
-        state_.discordCallActive
-            ? "Voice Connected"
-            : "Voice Disconnected"
-    );
-
-    lv_obj_set_style_bg_color(
-        voiceStatusDot_,
-        state_.discordCallActive
-            ? connectedColor
-            : disconnectedColor,
-        LV_PART_MAIN
-    );
-
-    String batteryText;
-
-    if (state_.batteryPresent)
-    {
-        batteryText = "Battery ";
-        batteryText += String(state_.batteryPercent);
-        batteryText += "%";
-
-        if (state_.batteryCharging)
-        {
-            batteryText += " Charging";
-        }
-    }
-
-    lv_label_set_text(
-        batteryLabel_,
-        batteryText.c_str()
-    );
-
-    const lv_color_t microphoneColor =
-        !state_.discordCallActive
-            ? disabledIconColor
-            : (
-                state_.discordMuted
-                    ? mutedColor
-                    : normalIconColor
-            );
-
-    const lv_color_t headphoneColor =
-        !state_.discordCallActive
-            ? disabledIconColor
-            : (
-                state_.discordDeafened
-                    ? mutedColor
-                    : normalIconColor
-            );
-
-    // Microphone icon.
-    lv_obj_set_style_bg_color(
-        micBody_,
-        microphoneColor,
-        LV_PART_MAIN
-    );
-    lv_obj_set_style_arc_color(
-        micBracket_,
-        microphoneColor,
-        LV_PART_MAIN
-    );
-    lv_obj_set_style_bg_color(
-        micStem_,
-        microphoneColor,
-        LV_PART_MAIN
-    );
-    lv_obj_set_style_bg_color(
-        micBase_,
-        microphoneColor,
-        LV_PART_MAIN
-    );
-
-    // Headphones icon.
-    lv_obj_set_style_arc_color(
-        headphoneArc_,
-        headphoneColor,
-        LV_PART_MAIN
-    );
-    lv_obj_set_style_bg_color(
-        headphoneLeft_,
-        headphoneColor,
-        LV_PART_MAIN
-    );
-    lv_obj_set_style_bg_color(
-        headphoneRight_,
-        headphoneColor,
-        LV_PART_MAIN
-    );
-
-    // Show a red slash over the microphone while muted.
-    if (state_.discordCallActive && state_.discordMuted)
-    {
-        lv_obj_clear_flag(
-            micSlash_,
-            LV_OBJ_FLAG_HIDDEN
-        );
-        lv_obj_set_style_line_color(
-            micSlash_,
-            mutedColor,
-            LV_PART_MAIN
-        );
-        lv_obj_move_foreground(micSlash_);
-
-        lv_obj_set_style_bg_color(
-            discordMuteButton_,
-            lv_color_hex(0x3A2325),
-            LV_PART_MAIN
-        );
-    }
-    else
-    {
-        lv_obj_add_flag(
-            micSlash_,
-            LV_OBJ_FLAG_HIDDEN
-        );
-
-        lv_obj_set_style_bg_color(
-            discordMuteButton_,
-            lv_color_hex(PANEL_COLOR),
-            LV_PART_MAIN
-        );
-    }
-
-    // Show a red slash over the headphones while deafened.
-    if (state_.discordCallActive && state_.discordDeafened)
-    {
-        lv_obj_clear_flag(
-            headphoneSlash_,
-            LV_OBJ_FLAG_HIDDEN
-        );
-        lv_obj_set_style_line_color(
-            headphoneSlash_,
-            mutedColor,
-            LV_PART_MAIN
-        );
-        lv_obj_move_foreground(headphoneSlash_);
-
-        lv_obj_set_style_bg_color(
-            discordDeafenButton_,
-            lv_color_hex(0x3A2325),
-            LV_PART_MAIN
-        );
-    }
-    else
-    {
-        lv_obj_add_flag(
-            headphoneSlash_,
-            LV_OBJ_FLAG_HIDDEN
-        );
-
-        lv_obj_set_style_bg_color(
-            discordDeafenButton_,
-            lv_color_hex(PANEL_COLOR),
-            LV_PART_MAIN
-        );
-    }
-
-    if (state_.discordCallActive)
-    {
-        lv_obj_clear_state(
-            discordMuteButton_,
-            LV_STATE_DISABLED
-        );
-        lv_obj_clear_state(
-            discordDeafenButton_,
-            LV_STATE_DISABLED
-        );
-
-        lv_obj_set_style_opa(
-            discordMuteButton_,
-            LV_OPA_COVER,
-            LV_PART_MAIN
-        );
-        lv_obj_set_style_opa(
-            discordDeafenButton_,
-            LV_OPA_COVER,
-            LV_PART_MAIN
-        );
-    }
-    else
-    {
-        lv_obj_add_state(
-            discordMuteButton_,
-            LV_STATE_DISABLED
-        );
-        lv_obj_add_state(
-            discordDeafenButton_,
-            LV_STATE_DISABLED
-        );
-
-        lv_obj_set_style_opa(
-            discordMuteButton_,
-            LV_OPA_50,
-            LV_PART_MAIN
-        );
-        lv_obj_set_style_opa(
-            discordDeafenButton_,
-            LV_OPA_50,
-            LV_PART_MAIN
-        );
-    }
-}
-
-void SpotifyUI::discordMuteEvent(lv_event_t* event)
-{
-    if (lv_event_get_code(event) == LV_EVENT_RELEASED)
-    {
-        Serial.println(
-            "{\"type\":\"command\",\"command\":\"discord_mute\"}"
-        );
-    }
-}
-
-void SpotifyUI::discordDeafenEvent(lv_event_t* event)
-{
-    if (lv_event_get_code(event) == LV_EVENT_RELEASED)
-    {
-        Serial.println(
-            "{\"type\":\"command\",\"command\":\"discord_deafen\"}"
-        );
-    }
-}
-
-void SpotifyUI::updateModeIndicators()
-{
-    const bool repeatActive =
-        !state_.repeat.equalsIgnoreCase("None") &&
-        state_.repeat.length() > 0;
-
-    lv_obj_set_style_text_color(
-        shuffleLabel_,
-        lv_color_hex(
-            state_.shuffle
-                ? ACTIVE_CONTROL_COLOR
-                : INACTIVE_CONTROL_COLOR
-        ),
-        LV_PART_MAIN
-    );
-
-    lv_obj_set_style_text_color(
-        repeatLabel_,
-        lv_color_hex(
-            repeatActive
-                ? ACTIVE_CONTROL_COLOR
-                : INACTIVE_CONTROL_COLOR
-        ),
-        LV_PART_MAIN
-    );
-
-    if (state_.repeat.equalsIgnoreCase("Track"))
-    {
-        lv_label_set_text(repeatLabel_, "Repeat 1");
-    }
-    else if (state_.repeat.equalsIgnoreCase("List"))
-    {
-        lv_label_set_text(repeatLabel_, "Repeat All");
-    }
-    else
-    {
-        lv_label_set_text(repeatLabel_, "Repeat");
-    }
-}
-
-void SpotifyUI::updatePlayPauseIcon(bool playing)
-{
-    displayedPlaying_ = playing;
-    lv_label_set_text(
-        playLabel_,
-        playing ? LV_SYMBOL_PAUSE : LV_SYMBOL_PLAY
-    );
-    lv_obj_center(playLabel_);
-}
-
-void SpotifyUI::setPlayPending(bool pending)
-{
-    playPending_ = pending;
-    lv_obj_set_style_bg_color(
-        playButton_,
-        pending ? lv_color_hex(0xB3B3B3) : lv_color_white(),
-        LV_PART_MAIN
-    );
-}
-
-void SpotifyUI::playPauseEvent(lv_event_t* event)
-{
-    if (lv_event_get_code(event) != LV_EVENT_RELEASED ||
-        instance_ == nullptr)
-    {
-        return;
-    }
-
-    instance_->expectedPlaying_ = !instance_->displayedPlaying_;
-    instance_->playStartedAtMs_ = millis();
-    instance_->updatePlayPauseIcon(instance_->expectedPlaying_);
-    instance_->setPlayPending(true);
-    Controls::sendPlayPause();
-}
-
-void SpotifyUI::previousEvent(lv_event_t* event)
-{
-    if (lv_event_get_code(event) == LV_EVENT_RELEASED)
-    {
-        Controls::sendPrevious();
-    }
-}
-
-void SpotifyUI::nextEvent(lv_event_t* event)
-{
-    if (lv_event_get_code(event) == LV_EVENT_RELEASED)
-    {
-        Controls::sendNext();
-    }
-}
-
-void SpotifyUI::sourceEvent(lv_event_t* event)
-{
-    const lv_event_code_t code = lv_event_get_code(event);
-
-    if (code == LV_EVENT_SHORT_CLICKED)
-    {
-        Serial.println("{\"type\":\"command\",\"command\":\"source\"}");
-    }
-    else if (code == LV_EVENT_LONG_PRESSED)
-    {
-        Serial.println("{\"type\":\"command\",\"command\":\"source_auto\"}");
-    }
-}
-
-void SpotifyUI::utilityPreviousEvent(lv_event_t* event)
-{
-    if (lv_event_get_code(event) == LV_EVENT_RELEASED)
-    {
-        Serial.println(
-            "{\"type\":\"command\",\"command\":\"utility_previous\"}"
-        );
-    }
-}
-
-void SpotifyUI::utilitySelectEvent(lv_event_t* event)
-{
-    if (lv_event_get_code(event) == LV_EVENT_RELEASED)
-    {
-        Serial.println(
-            "{\"type\":\"command\",\"command\":\"utility_select\"}"
-        );
-    }
-}
-
-void SpotifyUI::utilityNextEvent(lv_event_t* event)
-{
-    if (lv_event_get_code(event) == LV_EVENT_RELEASED)
-    {
-        Serial.println(
-            "{\"type\":\"command\",\"command\":\"utility_next\"}"
-        );
-    }
-}
-
-void SpotifyUI::mixerDownEvent(lv_event_t* event)
-{
-    if (lv_event_get_code(event) == LV_EVENT_RELEASED)
-    {
-        Serial.println(
-            "{\"type\":\"command\",\"command\":\"mixer_volume_down\"}"
-        );
-    }
-}
-
-void SpotifyUI::mixerMuteEvent(lv_event_t* event)
-{
-    if (lv_event_get_code(event) == LV_EVENT_RELEASED)
-    {
-        Serial.println(
-            "{\"type\":\"command\",\"command\":\"mixer_mute\"}"
-        );
-    }
-}
-
-void SpotifyUI::mixerUpEvent(lv_event_t* event)
-{
-    if (lv_event_get_code(event) == LV_EVENT_RELEASED)
-    {
-        Serial.println(
-            "{\"type\":\"command\",\"command\":\"mixer_volume_up\"}"
-        );
-    }
-}
-
-void SpotifyUI::viewEvent(lv_event_t* event)
-{
-    const lv_event_code_t code = lv_event_get_code(event);
-
-    if (code == LV_EVENT_SHORT_CLICKED)
-    {
-        Serial.println(
-            "{\"type\":\"command\",\"command\":\"view_next\"}"
-        );
-    }
-    else if (code == LV_EVENT_LONG_PRESSED)
-    {
-        Serial.println(
-            "{\"type\":\"command\",\"command\":\"view_now_playing\"}"
-        );
-    }
-}
-
-void SpotifyUI::formatTime(
-    uint32_t milliseconds,
-    char* output,
-    size_t outputSize
-)
-{
-    const uint32_t totalSeconds = milliseconds / 1000U;
-    snprintf(
-        output,
-        outputSize,
-        "%lu:%02lu",
-        static_cast<unsigned long>(totalSeconds / 60U),
-        static_cast<unsigned long>(totalSeconds % 60U)
-    );
-}
-
-void SpotifyUI::updateProgressNow(bool force)
-{
-    const uint32_t now = millis();
-
-    if (!force && now - lastProgressUpdateMs_ < PROGRESS_REFRESH_MS)
-    {
-        return;
-    }
-
-    lastProgressUpdateMs_ = now;
-    uint32_t displayedPosition = state_.positionMs;
-
-    if (state_.playing && state_.durationMs > 0U)
-    {
-        displayedPosition += now - state_.receivedAtMs;
-    }
-
-    if (state_.durationMs > 0U && displayedPosition > state_.durationMs)
-    {
-        displayedPosition = state_.durationMs;
-    }
-
-    const int32_t progress =
-        state_.durationMs > 0U
-            ? static_cast<int32_t>(
-                static_cast<uint64_t>(displayedPosition) * 1000ULL /
-                state_.durationMs
-            )
-            : 0;
-
-    lv_bar_set_value(progressBar_, progress, LV_ANIM_OFF);
-
-    char elapsedText[16];
-    char durationText[16];
-    formatTime(displayedPosition, elapsedText, sizeof(elapsedText));
-    formatTime(state_.durationMs, durationText, sizeof(durationText));
-    lv_label_set_text(elapsed_, elapsedText);
-    lv_label_set_text(duration_, durationText);
-}
-
-void SpotifyUI::updateProgress()
-{
-    if (playPending_ && millis() - playStartedAtMs_ > 1500U)
-    {
-        setPlayPending(false);
-    }
-
-    updateProgressNow(false);
 }
