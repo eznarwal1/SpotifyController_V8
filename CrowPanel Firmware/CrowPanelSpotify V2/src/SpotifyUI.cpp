@@ -947,8 +947,8 @@ void SpotifyUI::create(lv_obj_t* screen)
     );
 
     previousButton_ = lv_btn_create(screen);
-    lv_obj_set_size(previousButton_, 72, 72);
-    lv_obj_set_pos(previousButton_, 356, 188);
+    lv_obj_set_size(previousButton_, 80, 80);
+    lv_obj_set_pos(previousButton_, 352, 184);
     lv_obj_set_style_bg_opa(
         previousButton_,
         LV_OPA_TRANSP,
@@ -966,7 +966,7 @@ void SpotifyUI::create(lv_obj_t* screen)
     );
     lv_obj_set_style_text_font(
         previousLabel,
-        &lv_font_montserrat_24,
+        &lv_font_montserrat_28,
         LV_PART_MAIN
     );
     lv_obj_center(previousLabel);
@@ -1010,8 +1010,8 @@ void SpotifyUI::create(lv_obj_t* screen)
     );
 
     nextButton_ = lv_btn_create(screen);
-    lv_obj_set_size(nextButton_, 72, 72);
-    lv_obj_set_pos(nextButton_, 556, 188);
+    lv_obj_set_size(nextButton_, 80, 80);
+    lv_obj_set_pos(nextButton_, 552, 184);
     lv_obj_set_style_bg_opa(
         nextButton_,
         LV_OPA_TRANSP,
@@ -1025,7 +1025,7 @@ void SpotifyUI::create(lv_obj_t* screen)
     lv_obj_set_style_text_color(nextLabel, lv_color_white(), LV_PART_MAIN);
     lv_obj_set_style_text_font(
         nextLabel,
-        &lv_font_montserrat_24,
+        &lv_font_montserrat_28,
         LV_PART_MAIN
     );
     lv_obj_center(nextLabel);
