@@ -162,6 +162,18 @@ async def prepare_and_send_artwork(
         return True
 
     try:
+        send_started = loop.time()
+        if not await asyncio.to_thread(
+            serial_manager.send_artwork,
+            artwork,
+            ARTWORK_WIDTH,
+            ARTWORK_HEIGHT,
+        ):
+            return False
+
+        if current_track_key(state) != track_key:
+            return False
+
         background_digest, background = await asyncio.to_thread(
             render_and_cache_blurred_background,
             artwork,
@@ -171,28 +183,8 @@ async def prepare_and_send_artwork(
 
         if current_track_key(state) != track_key:
             log(
-                "Artwork became stale before serial transfer; "
+                "Background became stale before serial transfer; "
                 f"discarding {track_key!r}"
-            )
-            return False
-
-        send_started = loop.time()
-        artwork_sent = await asyncio.to_thread(
-            serial_manager.send_artwork,
-            artwork,
-            ARTWORK_WIDTH,
-            ARTWORK_HEIGHT,
-        )
-
-        if not artwork_sent:
-            return False
-
-        transfer_state.artwork_digest = artwork_digest
-
-        if current_track_key(state) != track_key:
-            log(
-                "Track changed during artwork transfer; suppressing stale "
-                f"background for {track_key!r}"
             )
             return False
 
@@ -217,9 +209,11 @@ async def prepare_and_send_artwork(
                     "Background packet was not sent; keeping the previous "
                     "metadata/source compositor background"
                 )
+                return False
         else:
             log("Blurred background unchanged; skipping retransmission.")
 
+        transfer_state.artwork_digest = artwork_digest
         send_elapsed = loop.time() - send_started
         log(
             "Artwork/background transaction completed in "
@@ -412,6 +406,7 @@ async def artwork_loop(
         if not connected:
             was_connected = False
             last_sent_key = None
+            last_attempted_key = None
             transfer_state.artwork_digest = ""
             transfer_state.background_digest = ""
 
