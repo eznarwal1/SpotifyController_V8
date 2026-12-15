@@ -224,9 +224,11 @@ class SpotifyController:
         CACHE_DIR.mkdir(parents=True, exist_ok=True)
 
     async def initialize(self) -> None:
-        self.manager = (
-            await GlobalSystemMediaTransportControlsSessionManager.request_async()
-        )
+        try:
+            self.manager = await GlobalSystemMediaTransportControlsSessionManager.request_async()
+        except OSError as exc:
+            if getattr(exc, "winerror", None) != -2147023174:
+                raise
         self._chrome_bridge.start()
         self._discord_desktop.start()
         _log("Chrome tab bridge listening on http://127.0.0.1:8765")
@@ -639,6 +641,16 @@ class SpotifyController:
         return self._chrome_bridge.enqueue_discord_command("discord_deafen")
 
     async def get_state(self) -> MediaState | None:
+        try:
+            return await self._read_media_state()
+        except OSError as exc:
+            if getattr(exc, "winerror", None) != -2147023174:
+                raise
+            # Reacquire the Windows media service on the next poll.
+            self.manager = None
+            return None
+
+    async def _read_media_state(self) -> MediaState | None:
         chrome_tab = self._selected_chrome_tab()
 
         if chrome_tab is not None:
@@ -658,6 +670,8 @@ class SpotifyController:
                 repeat_mode=chrome_tab.spotify_repeat_mode,
             )
 
+        if self.manager is None:
+            self.manager = await GlobalSystemMediaTransportControlsSessionManager.request_async()
         session = await self._select_active_media_session()
         if session is None:
             return None

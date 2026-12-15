@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import ctypes
 from ctypes import wintypes
 import os
+import subprocess
 import threading
 
 from PIL import Image, ImageDraw
@@ -53,6 +55,25 @@ def open_logs(_icon: pystray.Icon, _item: pystray.MenuItem) -> None:
     os.startfile(str(folder))
 
 
+def open_terminal(icon: pystray.Icon, _item: pystray.MenuItem) -> None:
+    try:
+        companion.DEBUG_LOG.parent.mkdir(parents=True, exist_ok=True)
+        companion.DEBUG_LOG.touch(exist_ok=True)
+        log_path = str(companion.DEBUG_LOG).replace("'", "''")
+        script = (
+            "$Host.UI.RawUI.WindowTitle = 'Universal Media Controller Logs'\n"
+            f"Get-Content -LiteralPath '{log_path}' -Encoding UTF8 -Tail 80 -Wait"
+        )
+        encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
+        subprocess.Popen(
+            ["powershell.exe", "-NoProfile", "-EncodedCommand", encoded],
+            creationflags=subprocess.CREATE_NEW_CONSOLE,
+        )
+    except OSError as exc:
+        companion.log(f"Could not open log terminal: {exc}")
+        icon.notify("Could not open the log terminal.", APP_TITLE)
+
+
 def run() -> int:
     mutex = acquire_single_instance()
     if mutex is None:
@@ -89,6 +110,7 @@ def run() -> int:
         APP_TITLE,
         menu=pystray.Menu(
             pystray.MenuItem("Companion is running", None, enabled=False),
+            pystray.MenuItem("Open terminal", open_terminal, default=True),
             pystray.MenuItem("Open logs", open_logs),
             pystray.MenuItem("Exit", exit_app),
         ),

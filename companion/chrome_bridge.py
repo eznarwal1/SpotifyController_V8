@@ -82,6 +82,12 @@ class ChromeBridge:
         bridge = self
 
         class Handler(BaseHTTPRequestHandler):
+            def handle(self) -> None:
+                try:
+                    super().handle()
+                except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
+                    self.close_connection = True
+
             def _send_json(
                 self,
                 status: int,
